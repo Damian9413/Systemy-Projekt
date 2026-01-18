@@ -57,6 +57,18 @@ int main() {
     // TODO: Tutaj będą fork() dla procesów
     // === DEKLARACJA FUNKCJI KLIENTA ===
     void proces_klient(int semid, int shmid, int msgid, int nr);
+    void proces_pracownik(int semid, int shmid, int msgid);
+
+    printf("\n=== URUCHAMIAM PRACOWNIKA ===\n");
+    
+    pid_t pracownik_pid = fork();
+    if (pracownik_pid == 0) {
+        proces_pracownik(semid, shmid, msgid);
+        exit(0);
+    }
+    printf("[MAIN] Pracownik uruchomiony, PID: %d\n", pracownik_pid);
+    
+    sleep(1);  // Chwila na start 
     
     // === TEST: Trzech klientów ===
     printf("\n=== TWORZĘ 20 KLIENTÓW ===\n");
@@ -78,6 +90,17 @@ int main() {
         wait(NULL);
     }
     printf("[MAIN] Wszyscy klienci zakończyli\n");
+
+    // Zakończ pracownika (ewakuacja)
+    printf("[MAIN] Kończę pracę pracownika...\n");
+    shm->ewakuacja = true;
+    
+    Wiadomosc wake;
+    wake.typ = MSG_WERYFIKACJA_WIEKU;
+    wyslij_wiadomosc(msgid, &wake);
+    
+    wait(NULL);  // Czekaj na pracownika
+    printf("[MAIN] Pracownik zakończył\n");
     
     printf("\nNaciśnij Enter aby zakończyć...\n");
     getchar();

@@ -82,9 +82,7 @@
         moja_kasa = znajdz_wolna_kase(semid, shm);
         
         if (moja_kasa == -1) {
-            // Jeśli tu weszliśmy, to znaczy że semafor nas wpuścił, 
-            // ale kasy są np. nieczynne (mimo że wolne).
-            // MUSIMY oddać semafor, żeby nie blokować innych!
+    
             V(semid, 2);
             usleep(100000); // 0.1s przerwy
         }
@@ -93,6 +91,27 @@
     // Logika kasowania
     printf("[KLIENT %d] Zajmuję kasę #%d (indeks %d)\n", nr_klienta, moja_kasa + 1, moja_kasa);
     sleep(liczba_produktow); 
+
+    if (ma_alkohol) {
+        printf("[KLIENT %d] Mam alkohol - wzywam pracownika...\n", nr_klienta);
+        
+        // Wyślij wiadomość do pracownika
+        Wiadomosc msg;
+        msg.typ = MSG_WERYFIKACJA_WIEKU;
+        msg.kasa_id = moja_kasa;
+        msg.klient_pid = moj_pid;
+        sprintf(msg.info, "Klient nr %d, kasa %d", nr_klienta, moja_kasa);
+        
+        wyslij_wiadomosc(msgid, &msg);
+        printf("[KLIENT %d] Wysłałem prośbę o weryfikację\n", nr_klienta);
+        
+        // Czekaj na odpowiedź (typ = mój PID!)
+        Wiadomosc odpowiedz;
+        printf("[KLIENT %d] Czekam na pracownika...\n", nr_klienta);
+        odbierz_wiadomosc(msgid, &odpowiedz, moj_pid);
+        
+        printf("[KLIENT %d] Pracownik zweryfikował wiek!\n", nr_klienta);
+    }
     
     printf("[KLIENT %d] Zapłacono!\n", nr_klienta);
     

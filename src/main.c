@@ -55,6 +55,25 @@ int main() {
     printf("Kasy stacjonarne: zamknięte\n");
     
     // TODO: Tutaj będą fork() dla procesów
+    // === DEKLARACJA FUNKCJI KLIENTA ===
+    void proces_klient(int semid, int shmid, int msgid, int nr);
+    
+    // === TEST: Jeden klient ===
+    printf("\n=== TWORZĘ KLIENTA ===\n");
+    
+    pid_t pid = fork();
+    
+    if (pid == 0) {
+        // === KOD PROCESU POTOMNEGO ===
+        proces_klient(semid, shmid, msgid, 1);
+        exit(0);
+    } else {
+        // === KOD PROCESU RODZICA ===
+        printf("[MAIN] Stworzyłem klienta PID: %d\n", pid);
+        printf("[MAIN] Czekam na zakończenie klienta...\n");
+        wait(NULL);  // ← NOWA LINIJKA!
+        printf("[MAIN] Klient zakończył pracę\n");
+    }
     
     printf("\nNaciśnij Enter aby zakończyć...\n");
     getchar();

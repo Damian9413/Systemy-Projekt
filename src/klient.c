@@ -7,21 +7,21 @@
 #include "../include/ipc.h"
 
 
-    int znajdz_wolna_kase(int semid, PamiecDzielona *shm){
-        P(semid, 1); //Zamykam dostep do pamieci
+    int znajdz_wolna_kase(int semid, PamiecDzielona *shm) {
+    P(semid, 1); // Mutex dla pamięci
 
-        for(int i = 0; i< KASY_SAMOOBSLUGA; i++){
-            if (shm->kasy_samo[i].czynna && !shm->kasy_samo[i].zajeta && !shm->kasy_samo[i].zablokowana){
-                shm->kasy_samo[i].zajeta = true;
-                printf("Znalazłem kasę o ID: %d\n", shm->kasy_samo[i].id);
-                shm->kasy_samo[i].obslugiwany_klient = getpid();
-                V(semid, 1); //Otwieram dostep do pamieci
-                return i+1 ;
-            }
+    for(int i = 0; i < KASY_SAMOOBSLUGA; i++) {
+        // Sprawdzamy: CZYNNNA, NIEZAJĘTA i NIEZABLOKOWANA
+        if (shm->kasy_samo[i].czynna && !shm->kasy_samo[i].zajeta && !shm->kasy_samo[i].zablokowana) {
+            shm->kasy_samo[i].zajeta = true;
+            shm->kasy_samo[i].obslugiwany_klient = getpid();
+            V(semid, 1); 
+            return i; // ZWRACAMY INDEKS (0 do 5)
         }
-        V(semid, 1); //Otwieram dostep do pamieci
-        return -1; //Error
     }
+    V(semid, 1);
+    return -1; 
+}
 
 
     void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
@@ -75,34 +75,36 @@
     
     printf("[KLIENT %d] Idę do kasy samoobsługowej...\n", nr_klienta);
     
-    // Czekam na wolną kasę
-    P(semid, 2);  // Semafor[2] = wolne kasy samo (początkowo 6)
-    
-    // Znajdź KONKRETNĄ kasę i zajmij ją
-    int moja_kasa = znajdz_wolna_kase(semid, shm);
-    
-    if (moja_kasa == -1) {
-        printf("[KLIENT %d]BŁĄD: Nie znaleziono kasy!\n", nr_klienta);
-        V(semid, 2);  // Zwolnij semafor
-        odlacz_pamiec(shm);
-        return;
+    int moja_kasa = -1;
+    while (moja_kasa == -1) {
+        P(semid, 2);  // Czekaj na sygnał wolnej kasy
+        
+        moja_kasa = znajdz_wolna_kase(semid, shm);
+        
+        if (moja_kasa == -1) {
+            // Jeśli tu weszliśmy, to znaczy że semafor nas wpuścił, 
+            // ale kasy są np. nieczynne (mimo że wolne).
+            // MUSIMY oddać semafor, żeby nie blokować innych!
+            V(semid, 2);
+            usleep(100000); // 0.1s przerwy
+        }
     }
     
-    printf("[KLIENT %d] ✓ Zajmuję kasę #%d\n", nr_klienta, moja_kasa);
-    
-    printf("[KLIENT %d] Kasowanie produktów...\n", nr_klienta);
-    sleep(liczba_produktow * 1);  // 1 sekunda na produkt
+    // Logika kasowania
+    printf("[KLIENT %d] Zajmuję kasę #%d (indeks %d)\n", nr_klienta, moja_kasa + 1, moja_kasa);
+    sleep(liczba_produktow); 
     
     printf("[KLIENT %d] Zapłacono!\n", nr_klienta);
     
-    // Zwalniam KONKRETNĄ kasę
-    P(semid, 1);  // MUTEX
+    // ZWALNIANIE
+    P(semid, 1);  
     shm->kasy_samo[moja_kasa].zajeta = false;
     shm->kasy_samo[moja_kasa].obslugiwany_klient = 0;
-    V(semid, 1);  // MUTEX
+    V(semid, 1);  
     
-    printf("[KLIENT %d] Zwolniłem kasę #%d\n", nr_klienta, moja_kasa);
-    V(semid, 2);
+    printf("[KLIENT %d] Zwolniłem kasę #%d\n", nr_klienta, moja_kasa + 1);
+    V(semid, 2); // Oddaj zasób do semafora kas
+    
 
     //Wychodze ze sklepu
     printf("[KLIENT %d] Wychodzę ze sklepu\n", nr_klienta);

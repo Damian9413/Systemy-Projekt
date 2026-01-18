@@ -1,0 +1,67 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include "../include/config.h"
+#include "../include/struktury.h"
+#include "../include/ipc.h"
+
+// Globalne ID do sprzątania
+int semid, shmid, msgid;
+
+void cleanup() {
+    printf("\n=== ZAMYKANIE SKLEPU ===\n");
+    usun_semafory(semid);
+    usun_pamiec(shmid);
+    usun_kolejke(msgid);
+}
+
+int main() {
+    printf("=== DYSKONT - START ===\n");
+    
+    // Inicjalizacja IPC
+    semid = utworz_semafory();
+    shmid = utworz_pamiec();
+    msgid = utworz_kolejke();
+    
+    // Dołącz pamięć dzieloną
+    PamiecDzielona* shm = dolacz_pamiec(shmid);
+    
+    // Inicjalizacja stanu
+    shm->klienci_w_sklepie = 0;
+    shm->kolejka_samo = 0;
+    shm->czynne_kasy_samo = ZAWSZE_OTWARTE;
+    shm->ewakuacja = false;
+    
+    // Inicjalizuj kasy samo
+    for (int i = 0; i < KASY_SAMOOBSLUGA; i++) {
+        shm->kasy_samo[i].id = i;
+        shm->kasy_samo[i].czynna = (i < ZAWSZE_OTWARTE);
+        shm->kasy_samo[i].zajeta = false;
+        shm->kasy_samo[i].zablokowana = false;
+    }
+    
+    // Inicjalizuj kasy stacjonarne
+    for (int i = 0; i < KASY_STACJONARNE; i++) {
+        shm->kasy_stacjonarne[i].id = i;
+        shm->kasy_stacjonarne[i].otwarta = false;
+        shm->kasy_stacjonarne[i].klienci_w_kolejce = 0;
+    }
+    
+    printf("\n=== STAN POCZĄTKOWY ===\n");
+    printf("Kasy samoobsługowe czynne: %d/%d\n", 
+           shm->czynne_kasy_samo, KASY_SAMOOBSLUGA);
+    printf("Kasy stacjonarne: zamknięte\n");
+    
+    // TODO: Tutaj będą fork() dla procesów
+    
+    printf("\nNaciśnij Enter aby zakończyć...\n");
+    getchar();
+    
+    // Sprzątanie
+    odlacz_pamiec(shm);
+    cleanup();
+    
+    return 0;
+}

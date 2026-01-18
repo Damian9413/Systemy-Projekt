@@ -7,7 +7,7 @@
 #include "../include/config.h"
 #include "../include/ipc.h"
 
-union semun {
+union semun { //w union pola dziela sie pamiecia
     int val;
 };
 

@@ -7,6 +7,23 @@
 #include "../include/ipc.h"
 
 
+    int znajdz_wolna_kase(int semid, PamiecDzielona *shm){
+        P(semid, 1); //Zamykam dostep do pamieci
+
+        for(int i = 0; i< KASY_SAMOOBSLUGA; i++){
+            if (shm->kasy_samo[i].czynna && !shm->kasy_samo[i].zajeta && !shm->kasy_samo[i].zablokowana){
+                shm->kasy_samo[i].zajeta = true;
+                printf("Znalazłem kasę o ID: %d\n", shm->kasy_samo[i].id);
+                shm->kasy_samo[i].obslugiwany_klient = getpid();
+                V(semid, 1); //Otwieram dostep do pamieci
+                return i+1 ;
+            }
+        }
+        V(semid, 1); //Otwieram dostep do pamieci
+        return -1; //Error
+    }
+
+
     void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
     pid_t moj_pid = getpid();
 
@@ -56,7 +73,36 @@
     printf("[KLIENT %d] Robię zakupy przez %d sekund...\n", nr_klienta, czas_zakupow);
     sleep(czas_zakupow);
     
-    printf("[KLIENT %d] Zakupy zrobione!\n", nr_klienta);
+    printf("[KLIENT %d] Idę do kasy samoobsługowej...\n", nr_klienta);
+    
+    // Czekam na wolną kasę
+    P(semid, 2);  // Semafor[2] = wolne kasy samo (początkowo 6)
+    
+    // Znajdź KONKRETNĄ kasę i zajmij ją
+    int moja_kasa = znajdz_wolna_kase(semid, shm);
+    
+    if (moja_kasa == -1) {
+        printf("[KLIENT %d]BŁĄD: Nie znaleziono kasy!\n", nr_klienta);
+        V(semid, 2);  // Zwolnij semafor
+        odlacz_pamiec(shm);
+        return;
+    }
+    
+    printf("[KLIENT %d] ✓ Zajmuję kasę #%d\n", nr_klienta, moja_kasa);
+    
+    printf("[KLIENT %d] Kasowanie produktów...\n", nr_klienta);
+    sleep(liczba_produktow * 1);  // 1 sekunda na produkt
+    
+    printf("[KLIENT %d] Zapłacono!\n", nr_klienta);
+    
+    // Zwalniam KONKRETNĄ kasę
+    P(semid, 1);  // MUTEX
+    shm->kasy_samo[moja_kasa].zajeta = false;
+    shm->kasy_samo[moja_kasa].obslugiwany_klient = 0;
+    V(semid, 1);  // MUTEX
+    
+    printf("[KLIENT %d] Zwolniłem kasę #%d\n", nr_klienta, moja_kasa);
+    V(semid, 2);
 
     //Wychodze ze sklepu
     printf("[KLIENT %d] Wychodzę ze sklepu\n", nr_klienta);
@@ -68,7 +114,7 @@
     
     V(semid, 0);  // Zwalniam miejsce w sklepie
     
-    printf("[KLIENT %d] ✓ WYSZEDŁEM (Zostało: %d klientów)\n", nr_klienta, ile_zostalo);
+    printf("[KLIENT %d] WYSZEDŁEM (Zostało: %d klientów)\n", nr_klienta, ile_zostalo);
     
     // Odłączam pamięć
     odlacz_pamiec(shm);

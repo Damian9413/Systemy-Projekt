@@ -59,9 +59,9 @@ int main() {
     void proces_klient(int semid, int shmid, int msgid, int nr);
     
     // === TEST: Trzech klientów ===
-    printf("\n=== TWORZĘ 3 KLIENTÓW ===\n");
+    printf("\n=== TWORZĘ 20 KLIENTÓW ===\n");
     
-    for (int i = 1; i <= 3; i++) {
+    for (int i = 1; i <= 20; i++) {
         pid_t pid = fork();
         
         if (pid == 0) {
@@ -74,7 +74,7 @@ int main() {
     
     // Czekamy na wszystkich
     printf("[MAIN] Czekam na wszystkich klientów...\n");
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < 20; i++) {
         wait(NULL);
     }
     printf("[MAIN] Wszyscy klienci zakończyli\n");

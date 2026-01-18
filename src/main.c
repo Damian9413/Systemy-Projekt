@@ -58,22 +58,26 @@ int main() {
     // === DEKLARACJA FUNKCJI KLIENTA ===
     void proces_klient(int semid, int shmid, int msgid, int nr);
     
-    // === TEST: Jeden klient ===
-    printf("\n=== TWORZĘ KLIENTA ===\n");
+    // === TEST: Trzech klientów ===
+    printf("\n=== TWORZĘ 3 KLIENTÓW ===\n");
     
-    pid_t pid = fork();
-    
-    if (pid == 0) {
-        // === KOD PROCESU POTOMNEGO ===
-        proces_klient(semid, shmid, msgid, 1);
-        exit(0);
-    } else {
-        // === KOD PROCESU RODZICA ===
-        printf("[MAIN] Stworzyłem klienta PID: %d\n", pid);
-        printf("[MAIN] Czekam na zakończenie klienta...\n");
-        wait(NULL);  // ← NOWA LINIJKA!
-        printf("[MAIN] Klient zakończył pracę\n");
+    for (int i = 1; i <= 3; i++) {
+        pid_t pid = fork();
+        
+        if (pid == 0) {
+            proces_klient(semid, shmid, msgid, i);
+            exit(0);
+        } else {
+            printf("[MAIN] Stworzyłem klienta %d, PID: %d\n", i, pid);
+        }
     }
+    
+    // Czekamy na wszystkich
+    printf("[MAIN] Czekam na wszystkich klientów...\n");
+    for (int i = 0; i < 3; i++) {
+        wait(NULL);
+    }
+    printf("[MAIN] Wszyscy klienci zakończyli\n");
     
     printf("\nNaciśnij Enter aby zakończyć...\n");
     getchar();

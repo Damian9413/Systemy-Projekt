@@ -58,8 +58,18 @@ int main() {
     // === DEKLARACJA FUNKCJI KLIENTA ===
     void proces_klient(int semid, int shmid, int msgid, int nr);
     void proces_pracownik(int semid, int shmid, int msgid);
+    void proces_kierownik(int semid, int shmid, int msgid);
 
-    printf("\n=== URUCHAMIAM PRACOWNIKA ===\n");
+    //Uruchom kierownika
+    printf("\nURUCHAMIAM KIEROWNIKA\n");
+    pid_t kierownik_pid = fork();
+    if (kierownik_pid == 0) {
+        proces_kierownik(semid, shmid, msgid);
+        exit(0);
+    }
+    printf("[MAIN] Kierownik uruchomiony, PID: %d\n", kierownik_pid);
+    //Uruchom pracownika
+    printf("\nURUCHAMIAM PRACOWNIKA\n");
     
     pid_t pracownik_pid = fork();
     if (pracownik_pid == 0) {
@@ -71,7 +81,7 @@ int main() {
     sleep(1);  // Chwila na start 
     
     // === TEST: Trzech klientów ===
-    printf("\n=== TWORZĘ 20 KLIENTÓW ===\n");
+    printf("\nTWORZĘ 20 KLIENTÓW\n");
     
     for (int i = 1; i <= 20; i++) {
         pid_t pid = fork();
@@ -101,6 +111,9 @@ int main() {
     
     wait(NULL);  // Czekaj na pracownika
     printf("[MAIN] Pracownik zakończył\n");
+
+    wait(NULL);  // Czekaj na kierownika
+    printf("[MAIN] Kierownik zakończył\n");
     
     printf("\nNaciśnij Enter aby zakończyć...\n");
     getchar();

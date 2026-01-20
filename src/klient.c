@@ -110,6 +110,14 @@
             sleep(liczba_produktow * 1);
             
             printf("[KLIENT %d] Zapłacono przy kasie stacjonarnej!\n", nr_klienta);
+
+            // Statystyki
+            P(semid, 1);
+            shm->total_klienci_obsluzeni++;
+            shm->total_produkty_sprzedane += liczba_produktow;
+            shm->klienci_stacjonarna++;
+            if (ma_alkohol) shm->total_weryfikacje_alkohol++;
+            V(semid, 1);
             
             // Zwolnij kasę
             V(semid, 3);
@@ -146,7 +154,7 @@
     if (ma_alkohol) {
 
         if (shm->ewakuacja) {
-            printf("[KLIENT %d] ⚠️  EWAKUACJA - pomijam weryfikację!\n", nr_klienta);
+            printf("[KLIENT %d] EWAKUACJA - pomijam weryfikację!\n", nr_klienta);
         } else {
             printf("[KLIENT %d] Mam alkohol - wzywam pracownika...\n", nr_klienta);
        
@@ -167,6 +175,11 @@
         odbierz_wiadomosc(msgid, &odpowiedz, moj_pid);
         
         printf("[KLIENT %d] Pracownik zweryfikował wiek!\n", nr_klienta);
+
+        // Statystyka weryfikacji
+        P(semid, 1);
+        shm->total_weryfikacje_alkohol++;
+        V(semid, 1);
     }
 
 }
@@ -176,8 +189,7 @@
         
             // Sprawdź ewakuację
         if (shm->ewakuacja) {
-            printf("[KLIENT %d] 
-                EWAKUACJA - pomijam odblokowanie!\n", nr_klienta);
+            printf("[KLIENT %d] EWAKUACJA - pomijam odblokowanie!\n", nr_klienta);
         } else {
             //Oznacz kasę jako zablokowaną
             P(semid, 1);  // MUTEX
@@ -200,13 +212,21 @@
             odbierz_wiadomosc(msgid, &odpowiedz, moj_pid);
             
             printf("[KLIENT %d] Kasa odblokowana! Kontynuuję\n", nr_klienta);
+            // Statystyka blokad
+            P(semid, 1);
+            shm->total_blokady_kas++;
+            V(semid, 1);
         }
         }
     
     printf("[KLIENT %d] Zapłacono!\n", nr_klienta);
+    // Statystyki
+    P(semid, 1);
+    shm->total_klienci_obsluzeni++;
+    shm->total_produkty_sprzedane += liczba_produktow;
+    shm->klienci_samoobsluga++;
     
-    // ZWALNIANIE
-    P(semid, 1);  
+    // ZWALNIANIEmake
     shm->kasy_samo[moja_kasa].zajeta = false;
     shm->kasy_samo[moja_kasa].obslugiwany_klient = 0;
     V(semid, 1);  

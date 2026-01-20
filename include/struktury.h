@@ -48,6 +48,14 @@ typedef struct {
     
     int czynne_kasy_samo;// Dynamicznie zmieniane
     bool ewakuacja;// Sygnał 3
+
+    //Staty
+    int total_klienci_obsluzeni;
+    int total_produkty_sprzedane;
+    int total_weryfikacje_alkohol;
+    int total_blokady_kas;
+    int klienci_samoobsluga;
+    int klienci_stacjonarna;
 } PamiecDzielona;
 
 //Wiadomosc

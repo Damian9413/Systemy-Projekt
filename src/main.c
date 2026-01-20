@@ -33,6 +33,14 @@ int main() {
     shm->kolejka_samo = 0;
     shm->czynne_kasy_samo = ZAWSZE_OTWARTE;
     shm->ewakuacja = false;
+
+    //Staty
+    shm->total_klienci_obsluzeni = 0;
+    shm->total_produkty_sprzedane = 0;
+    shm->total_weryfikacje_alkohol = 0;
+    shm->total_blokady_kas = 0;
+    shm->klienci_samoobsluga = 0;
+    shm->klienci_stacjonarna = 0;
     
     // Inicjalizuj kasy samo
     for (int i = 0; i < KASY_SAMOOBSLUGA; i++) {
@@ -115,6 +123,17 @@ int main() {
 
     wait(NULL);  // Czekaj na kierownika
     printf("[MAIN] Kierownik zakończył\n");
+
+    printf("\n====== Raport koncowy ======\n");
+    printf("Łączna liczba obsłużonych klientów: %d\n", shm->total_klienci_obsluzeni);
+    printf("Łączna liczba sprzedanych produktów: %d\n", shm->total_produkty_sprzedane);
+    printf("Średnio produktów/klient: %.2f\n", shm->total_klienci_obsluzeni > 0 ? 
+           (float)shm->total_produkty_sprzedane / shm->total_klienci_obsluzeni : 0);
+    printf("Liczba weryfikacji alkoholu: %d\n", shm->total_weryfikacje_alkohol);
+    printf("Liczba blokad kas: %d\n", shm->total_blokady_kas);
+    printf("Klienci korzystający z samoobsługi: %d\n", shm->klienci_samoobsluga);
+    printf("Klienci korzystający z kasy stacjonarnej: %d\n", shm->klienci_stacjonarna);
+
     
     printf("\nNaciśnij Enter aby zakończyć...\n");
     getchar();

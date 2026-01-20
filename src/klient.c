@@ -112,6 +112,34 @@
         
         printf("[KLIENT %d] Pracownik zweryfikował wiek!\n", nr_klienta);
     }
+
+    // 20% szans na blokadę 
+        if (rand() % 100 < 20) {
+            printf("[KLIENT %d] KASA SIĘ ZABLOKOWAŁA!\n", nr_klienta);
+        
+            //Oznacz kasę jako zablokowaną
+            P(semid, 1);  // MUTEX
+            shm->kasy_samo[moja_kasa].zablokowana = true;
+            V(semid, 1);  // MUTEX
+
+            //wiadomość do pracownika
+            Wiadomosc msg;
+            msg.typ = MSG_BLOKADA_KASY;
+            msg.kasa_id = moja_kasa;
+            msg.klient_pid = moj_pid;
+            sprintf(msg.info, "Kasa #%d zablokowana", moja_kasa);
+            
+            wyslij_wiadomosc(msgid, &msg);
+            printf("[KLIENT %d] Wzywam pracownika...\n", nr_klienta);
+            
+            // Czekaj na odblokowanie (typ = mój PID)
+            Wiadomosc odpowiedz;
+            printf("[KLIENT %d] Czekam na odblokowanie...\n", nr_klienta);
+            odbierz_wiadomosc(msgid, &odpowiedz, moj_pid);
+            
+            printf("[KLIENT %d] Kasa odblokowana! Kontynuuję\n", nr_klienta);
+        }
+    
     
     printf("[KLIENT %d] Zapłacono!\n", nr_klienta);
     

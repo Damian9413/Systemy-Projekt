@@ -7,99 +7,92 @@
 #include "../include/struktury.h"
 #include "../include/ipc.h"
 
-// Globalne zmienne dla sygnałów
+// Globalne zmienne dla sygnalow
 int global_semid;
 int global_shmid;
 PamiecDzielona* global_shm;
 
-
-// SYGNAŁ 1 - Otwórz kasę
-
+// SYGNAL 1 - Otworz kase #2
 void sygnal1(int sig) {
-    printf("\n[KIEROWNIK] Otrzymano sygnał 1: Otwieram kasę stacjonarną #2.\n");
-
-    P(global_semid, 1); 
-
-    if (!global_shm->kasy_stacjonarne[1].otwarta) {
-        global_shm->kasy_stacjonarne[1].otwarta = true;
-        printf("[KIEROWNIK] Kasa stacjonarna #2 OTWARTA\n");
-    } else {
-        printf("[KIEROWNIK] Kasa stacjonarna #2 już była otwarta\n");
-    }
-    
-    V(global_semid, 1);
-}
-
-
-// SYGNAŁ 2 - Zamknij kasę
-
-void sygnal2(int sig) {
-    printf("\n[KIEROWNIK] Otrzymano sygnał 2: Zamykam kasę stacjonarną #2.\n");
+    printf("\n[KIEROWNIK] SYGNAL 1: Otwieram kase stacjonarna #2\n");
     
     P(global_semid, 1);
-
-    if (global_shm->kasy_stacjonarne[1].otwarta) {
-        global_shm->kasy_stacjonarne[1].otwarta = false;
-        printf("[KIEROWNIK] Kasa stacjonarna #2 ZAMKNIĘTA\n");
+    if (!global_shm->kasy_stacjonarne[1].otwarta) {
+        global_shm->kasy_stacjonarne[1].otwarta = true;
+        printf("[KIEROWNIK] Kasa #2 OTWARTA\n");
     } else {
-        printf("[KIEROWNIK] Kasa stacjonarna #2 już była zamknięta\n");
+        printf("[KIEROWNIK] Kasa #2 juz byla otwarta\n");
     }
-    
     V(global_semid, 1);
 }
 
+// SYGNAL 2 - Zamknij kase #2
+void sygnal2(int sig) {
+    printf("\n[KIEROWNIK] SYGNAL 2: Zamykam kase stacjonarna #2\n");
+    
+    P(global_semid, 1);
+    if (global_shm->kasy_stacjonarne[1].otwarta) {
+        global_shm->kasy_stacjonarne[1].otwarta = false;
+        printf("[KIEROWNIK] Kasa #2 ZAMKNIETA\n");
+    } else {
+        printf("[KIEROWNIK] Kasa #2 juz byla zamknieta\n");
+    }
+    V(global_semid, 1);
+}
 
-// SYGNAŁ 3 - Ewakuacja
-
+// SYGNAL 3 - Ewakuacja
 void sygnal3(int sig) {
-    printf("\n[KIEROWNIK] Otrzymałem SIGTERM - EWAKUACJA!\n");
+    printf("\n[KIEROWNIK] SYGNAL 3: EWAKUACJA!\n");
     
     P(global_semid, 1);
     global_shm->ewakuacja = true;
     V(global_semid, 1);
     
-    printf("[KIEROWNIK] Wszyscy muszą opuścić sklep!\n");
+    printf("[KIEROWNIK] Wszyscy musza opuscic sklep!\n");
 }
-
-//Proces kiero 
 
 void proces_kierownik(int semid, int shmid, int msgid) {
     pid_t moj_pid = getpid();
-    printf("[KIEROWNIK PID:%d] Rozpoczynam pracę\n", moj_pid);
-    printf("[KIEROWNIK] Wyślij mi sygnały:\n");
-    printf("  kill -SIGUSR1 %d  → Otwórz kasę #2\n", moj_pid);
-    printf("  kill -SIGUSR2 %d  → Zamknij kasę #2\n", moj_pid);
-    printf("  kill -SIGTERM %d  → Ewakuacja\n", moj_pid);
+    printf("[KIEROWNIK PID:%d] Rozpoczynam prace\n", moj_pid);
+    printf("[KIEROWNIK] Komendy:\n");
+    printf("  kill -SIGUSR1 %d  -> Otworz kase #2\n", moj_pid);
+    printf("  kill -SIGUSR2 %d  -> Zamknij kase #2\n", moj_pid);
+    printf("  kill -SIGTERM %d  -> Ewakuacja\n", moj_pid);
     
-    // UGlobalne zmienne dla obsługi sygnałów
+    // Ustaw globalne zmienne
     global_semid = semid;
     global_shmid = shmid;
     global_shm = dolacz_pamiec(shmid);
     
+    // Zarejestruj handlery sygnalow
     signal(SIGUSR1, sygnal1);
     signal(SIGUSR2, sygnal2);
     signal(SIGTERM, sygnal3);
-
-    // Pętla główna - czekaj na sygnały
+    
+    // Petla glowna
     while (true) {
-        // czy ewakuacja
-        if (global_shm->ewakuacja) {
-            printf("[KIEROWNIK] Ewakuacja aktywna - kończę pracę\n");
+        // Sprawdz flagi
+        if (global_shm->ewakuacja || global_shm->sklep_zamkniety) {
+            printf("[KIEROWNIK] %s - koncze prace\n",
+                   global_shm->ewakuacja ? "Ewakuacja" : "Sklep zamkniety");
             break;
         }
         
-        // Raportuj stan co 5 sekund
+        // Raport co 5 sekund
         P(global_semid, 1);
         int klienci = global_shm->klienci_w_sklepie;
-        bool kasa2_otwarta = global_shm->kasy_stacjonarne[1].otwarta;
+        bool kasa1 = global_shm->kasy_stacjonarne[0].otwarta;
+        bool kasa2 = global_shm->kasy_stacjonarne[1].otwarta;
         V(global_semid, 1);
         
-        printf("[KIEROWNIK] Stan: %d klientów, kasa #2: %s\n", 
-               klienci, kasa2_otwarta ? "OTWARTA" : "ZAMKNIĘTA");
+        printf("[KIEROWNIK] Stan: %d klientow, kasa#1: %s, kasa#2: %s\n",
+               klienci,
+               kasa1 ? "OTWARTA" : "ZAMKNIETA",
+               kasa2 ? "OTWARTA" : "ZAMKNIETA");
         
         sleep(5);
     }
     
     odlacz_pamiec(global_shm);
-    printf("[KIEROWNIK] Zakończyłem pracę\n");
+    printf("[KIEROWNIK] Zakonczylem prace\n");
 }

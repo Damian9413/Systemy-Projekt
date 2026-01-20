@@ -12,6 +12,7 @@
 //KLIENCI
 #define MAX_KLIENTOW 200
 #define KLIENTOW_NA_KASE 10 //K Z TREŚCI ZADANIA
+#define MAX_CZAS_OCZEKIWANIA 15 //T - max czas w kolejce (sekundy)
 
 //KLUCZE IPC
 #define SEM_KEY 1234

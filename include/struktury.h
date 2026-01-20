@@ -27,7 +27,7 @@ typedef struct {
     int id;                         
     bool czynna;
     bool zajeta;
-    bool zablokowana;//losowo               
+    bool zablokowana;               
     pid_t obslugiwany_klient;
 } KasaSamo;
 
@@ -41,13 +41,14 @@ typedef struct {
 //Pamiec dzielona
 typedef struct {
     int klienci_w_sklepie;
-    int kolejka_samo;// Ile czeka do samoobsługi
+    int kolejka_samo;
     
     KasaSamo kasy_samo[6];
     KasaStacjonarna kasy_stacjonarne[2];
     
-    int czynne_kasy_samo;// Dynamicznie zmieniane
-    bool ewakuacja;// Sygnał 3
+    int czynne_kasy_samo;
+    bool ewakuacja;         // sygnal 3 - natychmiastowe opuszczenie
+    bool sklep_zamkniety;   // normalny koniec dnia
 
     //Staty
     int total_klienci_obsluzeni;
@@ -60,10 +61,17 @@ typedef struct {
 
 //Wiadomosc
 typedef struct {
-    long typ;// 1=blokada, 2=weryfikacja, 3=raport
+    long typ;
     int kasa_id;
     pid_t klient_pid;
     char info[256];
 } Wiadomosc;
+
+//Argumenty dla wątku monitorującego
+typedef struct {
+    int semid;
+    int shmid;
+    bool* running;  // wskaźnik do flagi czy wątek ma działać
+} MonitorArgs;
 
 #endif

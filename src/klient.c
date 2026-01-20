@@ -144,7 +144,12 @@
     sleep(liczba_produktow); 
 
     if (ma_alkohol) {
-        printf("[KLIENT %d] Mam alkohol - wzywam pracownika...\n", nr_klienta);
+
+        if (shm->ewakuacja) {
+            printf("[KLIENT %d] ⚠️  EWAKUACJA - pomijam weryfikację!\n", nr_klienta);
+        } else {
+            printf("[KLIENT %d] Mam alkohol - wzywam pracownika...\n", nr_klienta);
+       
         
         // Wyślij wiadomość do pracownika
         Wiadomosc msg;
@@ -164,10 +169,16 @@
         printf("[KLIENT %d] Pracownik zweryfikował wiek!\n", nr_klienta);
     }
 
+}
     // 20% szans na blokadę 
         if (rand() % 100 < 20) {
             printf("[KLIENT %d] KASA SIĘ ZABLOKOWAŁA!\n", nr_klienta);
         
+            // Sprawdź ewakuację
+        if (shm->ewakuacja) {
+            printf("[KLIENT %d] 
+                EWAKUACJA - pomijam odblokowanie!\n", nr_klienta);
+        } else {
             //Oznacz kasę jako zablokowaną
             P(semid, 1);  // MUTEX
             shm->kasy_samo[moja_kasa].zablokowana = true;
@@ -190,7 +201,7 @@
             
             printf("[KLIENT %d] Kasa odblokowana! Kontynuuję\n", nr_klienta);
         }
-    
+        }
     
     printf("[KLIENT %d] Zapłacono!\n", nr_klienta);
     

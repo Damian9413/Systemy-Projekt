@@ -14,7 +14,7 @@ union semun { //w union pola dziela sie pamiecia
 //Tworzymy 3 semafory: miejsce w sklepie, pamiec dzielona, wolne kasy samoobslugowe
 int utworz_semafory() {
     key_t key = ftok(".", 'S');
-    int semid = semget(key, 3, IPC_CREAT | 0666);
+    int semid = semget(key, 4, IPC_CREAT | 0666);
 
     if (semid == -1) {
         perror("semget");
@@ -34,6 +34,13 @@ int utworz_semafory() {
     //[2] - wolne kasy samoobslugowe
     arg.val = KASY_SAMOOBSLUGA;
     semctl(semid, 2, SETVAL, arg);
+
+    //[3] - Kasa stacjonarna #1
+     arg.val = 1;
+    if (semctl(semid, 3, SETVAL, arg) == -1) {
+        perror("Błąd inicjalizacji semafora [3]");
+        return -1;
+    }
 
     printf("Utworzono semafory z id: %d\n", semid);
     return semid;

@@ -45,14 +45,15 @@ int main() {
     // Inicjalizuj kasy stacjonarne
     for (int i = 0; i < KASY_STACJONARNE; i++) {
         shm->kasy_stacjonarne[i].id = i;
-        shm->kasy_stacjonarne[i].otwarta = false;
+        shm->kasy_stacjonarne[i].otwarta = (i == 0); //tylko pierwsza otwarta
         shm->kasy_stacjonarne[i].klienci_w_kolejce = 0;
     }
     
     printf("\n=== STAN POCZĄTKOWY ===\n");
     printf("Kasy samoobsługowe czynne: %d/%d\n", 
            shm->czynne_kasy_samo, KASY_SAMOOBSLUGA);
-    printf("Kasy stacjonarne: zamknięte\n");
+    printf("Kasa stacjonarna #1: OTWARTA (zawsze)\n");
+    printf("Kasa stacjonarna #2: zamknięta (tylko na sygnał)\n");
     
     // TODO: Tutaj będą fork() dla procesów
     // === DEKLARACJA FUNKCJI KLIENTA ===

@@ -46,6 +46,12 @@
     
     printf("[KLIENT %d] WSZEDŁEM! (W sklepie: %d klientów)\n", nr_klienta, ile_klientow);
 
+    //Zakupy (symulacja)
+    int czas_zakupow = 2 + rand() % 4;  // 2-5 sekund
+    printf("[KLIENT %d] Robię zakupy przez %d sekund...\n", nr_klienta, czas_zakupow);
+    sleep(czas_zakupow);
+
+
     //Lista zakupow
     int liczba_produktow = (rand() % (MAX_PRODUKTOW - MIN_PRODUKTOW + 1)) + MIN_PRODUKTOW;
     printf("[KLIENT %d] Mam %d produktów do kupienia.\n", nr_klienta, liczba_produktow);
@@ -64,18 +70,63 @@
         printf("  [%d] %s\n", i+1, nazwy[koszyk[i]]);
     }
     
-    if (ma_alkohol) {
+   if (ma_alkohol) {
         printf("[KLIENT %d] Potrzebna weryfikacja!\n", nr_klienta);
     }
 
-    //Zakupy (symulacja)
-    int czas_zakupow = 2 + rand() % 4;  // 2-5 sekund
-    printf("[KLIENT %d] Robię zakupy przez %d sekund...\n", nr_klienta, czas_zakupow);
-    sleep(czas_zakupow);
     
-    printf("[KLIENT %d] Idę do kasy samoobsługowej...\n", nr_klienta);
+    // 95% samo, 5% stacjo
     
-    int moja_kasa = -1;
+    int losuj_kase = rand() % 100;  // 0-99
+    bool ide_do_stacjonarnej = (losuj_kase < 5);  // 0-4 = 5%
+    
+    if (ide_do_stacjonarnej) {
+        // KASA STACJONARNA #1
+        printf("[KLIENT %d] Idę do kasy STACJONARNEJ #1...\n", nr_klienta);
+        
+        // Sprawdź czy kasa jest otwarta
+        P(semid, 1);  // Mutex
+        bool kasa_otwarta = shm->kasy_stacjonarne[0].otwarta;
+        V(semid, 1);
+        
+        if (!kasa_otwarta) {
+            printf("[KLIENT %d] Kasa stacjonarna zamknięta - idę do samoobsługi\n", nr_klienta);
+            ide_do_stacjonarnej = false;
+        } else {
+            // Czekaj na kasjera
+            P(semid, 3);  // Semafor[3] = kasa stacjonarna #1
+            
+            printf("[KLIENT %d] Jestem przy kasie stacjonarnej #1\n", nr_klienta);
+            
+            // Weryfikacja alkoholu przez kasjera (nie pracownika!)
+            if (ma_alkohol) {
+                printf("[KLIENT %d] Mam alkohol - kasjer weryfikuje...\n", nr_klienta);
+                sleep(2);
+                printf("[KLIENT %d] Kasjer zweryfikował wiek\n", nr_klienta);
+            }
+            
+            // Kasowanie przez kasjera
+            printf("[KLIENT %d] Kasjer kasuje produkty...\n", nr_klienta);
+            sleep(liczba_produktow * 1);
+            
+            printf("[KLIENT %d] Zapłacono przy kasie stacjonarnej!\n", nr_klienta);
+            
+            // Zwolnij kasę
+            V(semid, 3);
+            
+            // Pomiń całą samoobsługę - idź do wyjścia
+            goto wyjscie_ze_sklepu;
+        }
+    }
+    
+    
+    // KASA SAMOOBSŁUGOWA 
+    
+    if (!ide_do_stacjonarnej) {
+        printf("[KLIENT %d] Idę do kasy samoobsługowej...\n", nr_klienta);
+        
+        int moja_kasa = -1;
+    
     while (moja_kasa == -1) {
         P(semid, 2);  // Czekaj na sygnał wolnej kasy
         
@@ -150,7 +201,9 @@
     V(semid, 1);  
     
     printf("[KLIENT %d] Zwolniłem kasę #%d\n", nr_klienta, moja_kasa + 1);
-    V(semid, 2); // Oddaj zasób do semafora kas
+    V(semid, 2);
+    } // Oddaj zasób do semafora kas
+    wyjscie_ze_sklepu:
     
 
     //Wychodze ze sklepu

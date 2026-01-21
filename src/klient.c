@@ -63,6 +63,9 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
     // Losowanie - kazdy klient ma inne ziarno
     srand(time(NULL) ^ (moj_pid << 16));
     
+    // Zapamiętaj czas rozpoczęcia (do raportu)
+    time_t czas_start = time(NULL);
+    
     printf("[KLIENT %d PID:%d] START\n", nr_klienta, moj_pid);
     
     // === WEJSCIE DO SKLEPU ===
@@ -117,6 +120,10 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
     int los = rand() % 100;
     bool ide_do_stacjonarnej = (los < 5);
     
+    // Zmienne do raportu
+    char typ_kasy[32] = "";
+    int nr_kasy_raport = 0;
+    
     printf("[KLIENT %d] Wylosowalem %d -> %s\n", nr_klienta, los,
            ide_do_stacjonarnej ? "KASA STACJONARNA" : "SAMOOBSLUGA");
 
@@ -147,6 +154,10 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
             V(semid, 1);
             
             printf("[KLIENT %d] Jestem przy kasie stacjonarnej #%d\n", nr_klienta, nr_kasy);
+            
+            // typ kasy do raportu
+            snprintf(typ_kasy, sizeof(typ_kasy), "Stacjonarna");
+            nr_kasy_raport = nr_kasy;
             
             // Weryfikacja alkoholu
             if (ma_alkohol) {
@@ -203,6 +214,10 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
         }
         
         printf("[KLIENT %d] Zajmuje kase #%d\n", nr_klienta, moja_kasa + 1);
+        
+        // typ kasy do raportu
+        snprintf(typ_kasy, sizeof(typ_kasy), "Samoobsługowa");
+        nr_kasy_raport = moja_kasa + 1;
         
         // Kasowanie produktow
         sleep(liczba_produktow);
@@ -274,7 +289,14 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
     }
 
 wyjscie_ze_sklepu:
-    // === WYJSCIE ZE SKLEPU ===
+    // generowanie zakupow
+    if (typ_kasy[0] != '\0') {  // Jeśli był przy kasie (nie ewakuacja)
+        printf("[KLIENT %d] Generuję raport zakupów...\n", nr_klienta);
+        zapisz_raport_zakupow(nr_klienta, moj_pid, koszyk, liczba_produktow,
+                              ma_alkohol, typ_kasy, nr_kasy_raport, czas_start);
+    }
+    
+    //wyjscie ze sklepu
     printf("[KLIENT %d] Wychodze ze sklepu\n", nr_klienta);
     
     P(semid, 1);

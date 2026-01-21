@@ -1,6 +1,6 @@
 CC = gcc
 CFLAGS = -Wall -g -pthread
-UTILS = utils/semafory.c utils/pamiec.c utils/kolejki.c
+UTILS = utils/semafory.c utils/pamiec.c utils/kolejki.c utils/pliki.c
 
 # Kompiluj wszystkie 4 programy
 all: dyskont klient pracownik kierownik

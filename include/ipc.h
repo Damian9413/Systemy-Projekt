@@ -23,4 +23,13 @@ void wyslij_wiadomosc(int msgid, Wiadomosc* msg);
 void odbierz_wiadomosc(int msgid, Wiadomosc* msg, long typ);
 void usun_kolejke(int msgid);
 
+//Pliki
+void utworz_katalog_raportow();
+void wyczysc_katalog_raportow();
+void zapisz_raport_zakupow(int nr_klienta, pid_t pid, 
+                           Kategoria* koszyk, int liczba_produktow,
+                           bool ma_alkohol, const char* typ_kasy, int nr_kasy,
+                           time_t czas_start);
+void wyswietl_raport_klienta(int nr_klienta);
+
 #endif

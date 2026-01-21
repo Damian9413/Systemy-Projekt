@@ -15,6 +15,9 @@ int semid, shmid, msgid;
 // Mutex dla wątku (ochrona dostępu do pamięci dzielonej)
 pthread_mutex_t monitor_mutex = PTHREAD_MUTEX_INITIALIZER;
 
+// Flaga dla SIGINT (Ctrl+C)
+volatile sig_atomic_t sigint_received = 0;
+
 void cleanup() {
     printf("\n=== SPRZATANIE ===\n");
     usun_semafory(semid);
@@ -22,7 +25,15 @@ void cleanup() {
     usun_kolejke(msgid);
 }
 
-// ===== WĄTEK MONITORUJĄCY KASY =====
+// Handler dla SIGINT (Ctrl+C)
+void sigint_handler(int sig) {
+    (void)sig;  // unused parameter
+    printf("\n\n[MAIN] Otrzymano SIGINT (Ctrl+C)\n");
+    printf("[MAIN] Zamykam sklep...\n");
+    sigint_received = 1;
+}
+
+// thred od kas
 void* monitor_kas(void* arg) {
     MonitorArgs* args = (MonitorArgs*)arg;
     int semid = args->semid;
@@ -42,7 +53,7 @@ void* monitor_kas(void* arg) {
     while (*running) {
         cykl++;
         
-        // === SYNCHRONIZACJA PRZEZ MUTEX ===
+       
         pthread_mutex_lock(&monitor_mutex);
         
         P(semid, 1);  // mutex pamięci dzielonej
@@ -52,7 +63,7 @@ void* monitor_kas(void* arg) {
         int kolejka_kasa1 = shm->kasy_stacjonarne[0].klienci_w_kolejce;
         bool kasa1_otwarta = shm->kasy_stacjonarne[0].otwarta;
         
-        // === REGUŁA K: Na każdych K klientów min. 1 kasa ===
+        // REGUŁA K: Na każdych K klientów to jedna kasa
         int potrzebne_kasy = (klienci / KLIENTOW_NA_KASE) + 1;
         if (potrzebne_kasy < ZAWSZE_OTWARTE) {
             potrzebne_kasy = ZAWSZE_OTWARTE;  // minimum 3
@@ -69,7 +80,7 @@ void* monitor_kas(void* arg) {
                     if (!shm->kasy_samo[i].czynna) {
                         shm->kasy_samo[i].czynna = true;
                         czynne_kasy++;
-                        printf("[WĄTEK MONITOR] ✅ OTWARTO kasę samoobsługową #%d (klienci: %d)\n", 
+                        printf("[WĄTEK MONITOR] OTWARTO kasę samoobsługową #%d (klienci: %d)\n", 
                                i + 1, klienci);
                     }
                 }
@@ -79,7 +90,7 @@ void* monitor_kas(void* arg) {
                     if (shm->kasy_samo[i].czynna && !shm->kasy_samo[i].zajeta) {
                         shm->kasy_samo[i].czynna = false;
                         czynne_kasy--;
-                        printf("[WĄTEK MONITOR] ❌ ZAMKNIĘTO kasę samoobsługową #%d (klienci: %d)\n", 
+                        printf("[WĄTEK MONITOR] ZAMKNIĘTO kasę samoobsługową #%d (klienci: %d)\n", 
                                i + 1, klienci);
                     }
                 }
@@ -87,7 +98,7 @@ void* monitor_kas(void* arg) {
             shm->czynne_kasy_samo = czynne_kasy;
         }
         
-        // === KASA STACJONARNA #1: Otwórz gdy >3 klientów w kolejce ===
+        // KASA STACJONARNA #1: Otwórz gdy >3 klientów w kolejce
         if (!kasa1_otwarta && kolejka_kasa1 > 3) {
             shm->kasy_stacjonarne[0].otwarta = true;
             printf("[WĄTEK MONITOR] 🏪 OTWARTO kasę stacjonarną #1 (kolejka: %d)\n", 
@@ -97,10 +108,10 @@ void* monitor_kas(void* arg) {
         V(semid, 1);
         pthread_mutex_unlock(&monitor_mutex);
         
-        // === RAPORT CO 10 CYKLI (10 sekund) ===
+        // RAPORT CO 10 CYKLI (10 sekund)
         if (cykl % 10 == 0) {
-            printf("[WĄTEK MONITOR] Raport: %d klientów, %d kas samo, kolejka kasa#1: %d\n",
-                   klienci, czynne_kasy, kolejka_kasa1);
+            //printf("[WĄTEK MONITOR] Raport: %d klientów, %d kas samo, kolejka kasa#1: %d\n",
+                   //klienci, czynne_kasy, kolejka_kasa1);
         }
         
         sleep(1);  // sprawdzaj co sekundę
@@ -113,6 +124,14 @@ void* monitor_kas(void* arg) {
 
 int main() {
     printf("=== DYSKONT - START ===\n");
+    
+    // Rejestracja handlera dla Ctrl+C
+    signal(SIGINT, sigint_handler);
+    printf("[MAIN] Naciśnij Ctrl+C aby bezpiecznie zamknąć sklep\n\n");
+    
+    //katalogi na raporty
+    utworz_katalog_raportow();
+    wyczysc_katalog_raportow();
     
     // Inicjalizacja IPC
     semid = utworz_semafory();
@@ -175,7 +194,7 @@ int main() {
     printf("Kasa stacjonarna #1: OTWARTA\n");
     printf("Kasa stacjonarna #2: ZAMKNIETA (sygnal otwiera)\n");
     
-    // === URUCHOM WĄTEK MONITORUJĄCY ===
+    // watek od kas - start
     printf("\n=== URUCHAMIAM WĄTEK MONITORUJĄCY KASY ===\n");
     pthread_t monitor_thread;
     bool monitor_running = true;
@@ -195,7 +214,7 @@ int main() {
     }
     printf("[MAIN] Wątek monitorujący uruchomiony\n");
     
-    // === URUCHOM KIEROWNIKA ===
+    // start kierownik 
     printf("\n=== URUCHAMIAM KIEROWNIKA ===\n");
     pid_t kierownik_pid = fork();
     if (kierownik_pid == -1) {
@@ -245,15 +264,23 @@ int main() {
     sleep(1);  // chwila na start
     
     // === URUCHOM KLIENTOW ===
-    int LICZBA_KLIENTOW = 20;
+    int LICZBA_KLIENTOW = 150;
     printf("\n=== TWORZE %d KLIENTOW ===\n", LICZBA_KLIENTOW);
     
+    int utworzonych_klientow = 0;
     for (int i = 1; i <= LICZBA_KLIENTOW; i++) {
+        // Sprawdź czy użytkownik nacisnął Ctrl+C
+        if (sigint_received) {
+            printf("\n[MAIN] Przerwano tworzenie klientów (utworzono %d/%d)\n", 
+                   utworzonych_klientow, LICZBA_KLIENTOW);
+            break;
+        }
+        
         pid_t pid = fork();
         if (pid == -1) {
             perror("fork klient");
             fprintf(stderr, "OSTRZEŻENIE: Nie udało się utworzyć klienta %d\n", i);
-            continue;  // próbuj dalej z innymi klientami
+            continue;  // próbuj dalej z innymi
         }
         if (pid == 0) {
             // PROCES DZIECKA - uruchom program klienta
@@ -270,18 +297,35 @@ int main() {
             exit(1);
         }
         printf("[MAIN] Klient %d, PID: %d (uruchomiony przez exec)\n", i, pid);
+        utworzonych_klientow++;
         usleep(200000);  // 0.2s miedzy klientami
     }
     
+    LICZBA_KLIENTOW = utworzonych_klientow;  // Zaktualizuj liczbę
+    
     // Czekaj na wszystkich klientow
-    printf("\n[MAIN] Czekam na klientow...\n");
+    if (!sigint_received) {
+        printf("\n[MAIN] Czekam na klientow...\n");
+    } else {
+        printf("\n[MAIN] Czekam na zakończenie aktywnych klientów...\n");
+    }
+    
     for (int i = 0; i < LICZBA_KLIENTOW; i++) {
         wait(NULL);
     }
-    printf("[MAIN] Wszyscy klienci zakonczyli\n");
+    
+    if (!sigint_received) {
+        printf("[MAIN] Wszyscy klienci zakonczyli\n");
+    } else {
+        printf("[MAIN] Wszyscy aktywni klienci zakończyli\n");
+    }
     
     // === ZAMYKANIE SKLEPU ===
-    printf("\n[MAIN] Zamykam sklep (koniec dnia)\n");
+    if (sigint_received) {
+        printf("\n[MAIN] Zamykam sklep (przerwano przez użytkownika)\n");
+    } else {
+        printf("\n[MAIN] Zamykam sklep (koniec dnia)\n");
+    }
     
     // Zatrzymaj wątek monitorujący
     printf("[MAIN] Zatrzymuję wątek monitorujący...\n");
@@ -324,9 +368,56 @@ int main() {
     printf("Blokady kas:             %d\n", shm->total_blokady_kas);
     printf("Klienci samoobsluga:     %d\n", shm->klienci_samoobsluga);
     printf("Klienci stacjonarna:     %d\n", shm->klienci_stacjonarna);
+    printf("----------------------------------------\n");
+    
+    // Informacje o kasach samoobsługowych
+    printf("KASY SAMOOBSLUGOWE:\n");
+    printf("  Czynnych na koniec:    %d/%d\n", shm->czynne_kasy_samo, KASY_SAMOOBSLUGA);
+    int otwarte_samo = 0;
+    for (int i = 0; i < KASY_SAMOOBSLUGA; i++) {
+        if (shm->kasy_samo[i].czynna) {
+            otwarte_samo++;
+            printf("  Kasa #%d: CZYNNA%s\n", i + 1, 
+                   shm->kasy_samo[i].zajeta ? " (zajeta)" : "");
+        }
+    }
+    
+    // Informacje o kasach stacjonarnych
+    printf("KASY STACJONARNE:\n");
+    printf("  Kasa #1: %s", shm->kasy_stacjonarne[0].otwarta ? "OTWARTA" : "ZAMKNIETA");
+    if (shm->kasy_stacjonarne[0].klienci_w_kolejce > 0) {
+        printf(" (kolejka: %d)", shm->kasy_stacjonarne[0].klienci_w_kolejce);
+    }
+    printf("\n");
+    
+    printf("  Kasa #2: %s", shm->kasy_stacjonarne[1].otwarta ? "OTWARTA" : "ZAMKNIETA");
+    if (shm->kasy_stacjonarne[1].klienci_w_kolejce > 0) {
+        printf(" (kolejka: %d)", shm->kasy_stacjonarne[1].klienci_w_kolejce);
+    }
+    printf("\n");
+    
     printf("====================================\n");
     
-    printf("\nNacisnij Enter aby zakonczyc...\n");
+    // Raporty
+    printf("\n=== RAPORTY ZAKUPÓW ===\n");
+    printf("Podaj numer klienta aby wyświetlić raport (0 = pomiń): ");
+    fflush(stdout);
+    
+    int nr_klienta = 0;
+    if (scanf("%d", &nr_klienta) != 1) {
+        fprintf(stderr, "BŁĄD: Nieprawidłowy numer\n");
+        nr_klienta = 0;
+    }
+    
+    if (nr_klienta > 0) {
+        wyswietl_raport_klienta(nr_klienta);
+    } else {
+        printf("Pominięto wyświetlanie raportu.\n");
+    }
+    
+    printf("\nNaciśnij Enter aby zakończyć...\n");
+    // Wyczyść bufor
+    while (getchar() != '\n');
     getchar();
     
     // Sprzatanie

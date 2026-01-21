@@ -19,7 +19,7 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     
-    // === KONWERSJA ARGUMENTÓW ===
+    // KONWERSJA ARGUMENTÓW
     errno = 0;
     int semid = atoi(argv[1]);
     int shmid = atoi(argv[2]);
@@ -34,13 +34,13 @@ int main(int argc, char *argv[]) {
         return 1;
     }
     
-    // === URUCHOMIENIE PROCESU KLIENTA ===
+    // URUCHOMIENIE PROCESU KLIENTA
     printf("[KLIENT_MAIN] Uruchamiam klienta #%d (PID:%d)\n", 
            nr_klienta, getpid());
     printf("[KLIENT_MAIN] IPC: semid=%d, shmid=%d, msgid=%d\n",
            semid, shmid, msgid);
     
-    // Wywołaj główną funkcję klienta
+    
     proces_klient(semid, shmid, msgid, nr_klienta);
     
     printf("[KLIENT_MAIN] Klient #%d zakończył działanie\n", nr_klienta);

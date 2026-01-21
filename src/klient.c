@@ -2,9 +2,26 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <time.h>
+#include <pthread.h>
 #include "../include/config.h"
 #include "../include/struktury.h"
 #include "../include/ipc.h"
+
+// Globalna flaga ewakuacji dla watku
+volatile bool ewakuacja_aktywna = false;
+PamiecDzielona* global_shm = NULL;
+
+// Watek monitorujacy ewakuacje
+void* monitor_ewakuacji(void* arg) {
+    while (!ewakuacja_aktywna) {
+        if (global_shm && global_shm->ewakuacja) {
+            ewakuacja_aktywna = true;
+            break;
+        }
+        usleep(100000); // sprawdzaj co 0.1s
+    }
+    return NULL;
+}
 
 // Wybiera lepsza kase stacjonarna
 // Zwraca: 0 = kasa #1, 1 = kasa #2, -1 = obie zamkniete
@@ -74,14 +91,19 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
     P(semid, 0);  // czekaj na miejsce w sklepie
     
     PamiecDzielona* shm = dolacz_pamiec(shmid);
+    global_shm = shm; // ustaw globalny wskaznik
     
     // Sprawdz czy ewakuacja
-    if (shm->ewakuacja) {
+    if (ewakuacja_aktywna) {
         printf("[KLIENT %d] EWAKUACJA - nie wchodze!\n", nr_klienta);
         V(semid, 0);
         odlacz_pamiec(shm);
         return;
     }
+    
+    // Uruchom watek monitorujacy ewakuacje
+    pthread_t ewakuacja_thread;
+    pthread_create(&ewakuacja_thread, NULL, monitor_ewakuacji, NULL);
     
     P(semid, 1);
     shm->klienci_w_sklepie++;
@@ -93,7 +115,15 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
     // === ZAKUPY ===
     int czas_zakupow = 2 + rand() % 4;  // 2-5 sekund
     printf("[KLIENT %d] Robie zakupy przez %d sekund...\n", nr_klienta, czas_zakupow);
-    sleep(czas_zakupow);
+    
+    // Zakupy z mozliwoscia przerwania
+    for (int i = 0; i < czas_zakupow; i++) {
+        if (ewakuacja_aktywna) {
+            printf("[KLIENT %d] EWAKUACJA podczas zakupow!\n", nr_klienta);
+            goto wyjscie_ze_sklepu;
+        }
+        sleep(1);
+    }
 
     // Lista zakupow
     int liczba_produktow = MIN_PRODUKTOW + rand() % (MAX_PRODUKTOW - MIN_PRODUKTOW + 1);
@@ -114,21 +144,27 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
     if (ma_alkohol) {
         printf("[KLIENT %d] Mam alkohol - potrzebna weryfikacja!\n", nr_klienta);
     }
-
-    // === WYBOR KASY ===
-    // 95% samoobsluga, 5% stacjonarna
-    int los = rand() % 100;
-    bool ide_do_stacjonarnej = (los < 5);
     
     // Zmienne do raportu
     char typ_kasy[32] = "";
     int nr_kasy_raport = 0;
+    
+    // === WYBOR KASY (po zakupach, zeby widziec aktualny stan) ===
+    // 95% samoobsluga, 5% stacjonarna
+    int los = rand() % 100;
+    bool ide_do_stacjonarnej = (los < 5);
     
     printf("[KLIENT %d] Wylosowalem %d -> %s\n", nr_klienta, los,
            ide_do_stacjonarnej ? "KASA STACJONARNA" : "SAMOOBSLUGA");
 
     // === KASA STACJONARNA ===
     if (ide_do_stacjonarnej) {
+        // Sprawdz ewakuacje przed idzeniem do kasy
+        if (ewakuacja_aktywna) {
+            printf("[KLIENT %d] EWAKUACJA - opuszczam sklep!\n", nr_klienta);
+            goto wyjscie_ze_sklepu;
+        }
+        
         int wybrana_kasa = wybierz_kase_stacjonarna(semid, shm);
         
         if (wybrana_kasa == -1) {
@@ -148,6 +184,16 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
             // Czekaj na swoja kolej
             P(semid, semafor_kasy);
             
+            // Sprawdz ewakuacje po wyjsciu z kolejki
+            if (ewakuacja_aktywna) {
+                printf("[KLIENT %d] EWAKUACJA - opuszczam sklep!\n", nr_klienta);
+                P(semid, 1);
+                shm->kasy_stacjonarne[wybrana_kasa].klienci_w_kolejce--;
+                V(semid, 1);
+                V(semid, semafor_kasy);
+                goto wyjscie_ze_sklepu;
+            }
+            
             // Moja kolej - usun z kolejki
             P(semid, 1);
             shm->kasy_stacjonarne[wybrana_kasa].klienci_w_kolejce--;
@@ -162,7 +208,16 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
             // Weryfikacja alkoholu
             if (ma_alkohol) {
                 printf("[KLIENT %d] Kasjer weryfikuje wiek...\n", nr_klienta);
-                sleep(2);
+                sleep(1);
+                
+                // Sprawdz ewakuacje podczas weryfikacji
+                if (ewakuacja_aktywna) {
+                    printf("[KLIENT %d] EWAKUACJA podczas weryfikacji!\n", nr_klienta);
+                    V(semid, semafor_kasy);
+                    goto wyjscie_ze_sklepu;
+                }
+                
+                sleep(1);
                 printf("[KLIENT %d] Wiek zweryfikowany!\n", nr_klienta);
                 
                 P(semid, 1);
@@ -170,9 +225,16 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
                 V(semid, 1);
             }
             
-            // Kasowanie
+            // Kasowanie - sprawdzaj ewakuacje co sekunde
             printf("[KLIENT %d] Kasjer kasuje produkty...\n", nr_klienta);
-            sleep(liczba_produktow);
+            for (int i = 0; i < liczba_produktow; i++) {
+                if (ewakuacja_aktywna) {
+                    printf("[KLIENT %d] EWAKUACJA podczas kasowania!\n", nr_klienta);
+                    V(semid, semafor_kasy);
+                    goto wyjscie_ze_sklepu;
+                }
+                sleep(1);
+            }
             
             printf("[KLIENT %d] Zaplacono przy kasie #%d!\n", nr_klienta, nr_kasy);
             
@@ -199,7 +261,7 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
         // Szukaj wolnej kasy
         while (moja_kasa == -1) {
             // Sprawdz ewakuacje
-            if (shm->ewakuacja) {
+            if (ewakuacja_aktywna) {
                 printf("[KLIENT %d] EWAKUACJA podczas szukania kasy!\n", nr_klienta);
                 goto wyjscie_ze_sklepu;
             }
@@ -219,11 +281,34 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
         snprintf(typ_kasy, sizeof(typ_kasy), "Samoobsługowa");
         nr_kasy_raport = moja_kasa + 1;
         
-        // Kasowanie produktow
-        sleep(liczba_produktow);
+        // Kasowanie produktow - sprawdzaj ewakuacje co sekunde
+        for (int i = 0; i < liczba_produktow; i++) {
+            if (ewakuacja_aktywna) {
+                printf("[KLIENT %d] EWAKUACJA podczas kasowania!\n", nr_klienta);
+                // Zwolnij kase
+                P(semid, 1);
+                shm->kasy_samo[moja_kasa].zajeta = false;
+                shm->kasy_samo[moja_kasa].obslugiwany_klient = 0;
+                V(semid, 1);
+                V(semid, 2);
+                goto wyjscie_ze_sklepu;
+            }
+            sleep(1);
+        }
+        
+        // Sprawdz ewakuacje przed weryfikacja
+        if (ewakuacja_aktywna) {
+            printf("[KLIENT %d] EWAKUACJA - opuszczam kase!\n", nr_klienta);
+            P(semid, 1);
+            shm->kasy_samo[moja_kasa].zajeta = false;
+            shm->kasy_samo[moja_kasa].obslugiwany_klient = 0;
+            V(semid, 1);
+            V(semid, 2);
+            goto wyjscie_ze_sklepu;
+        }
         
         // Weryfikacja alkoholu - potrzebny pracownik
-        if (ma_alkohol && !shm->ewakuacja) {
+        if (ma_alkohol) {
             printf("[KLIENT %d] Mam alkohol - wzywam pracownika...\n", nr_klienta);
             
             Wiadomosc msg;
@@ -239,6 +324,17 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
             printf("[KLIENT %d] Czekam na pracownika...\n", nr_klienta);
             odbierz_wiadomosc(msgid, &odpowiedz, moj_pid);
             
+            // Sprawdz ewakuacje po weryfikacji
+            if (ewakuacja_aktywna) {
+                printf("[KLIENT %d] EWAKUACJA po weryfikacji!\n", nr_klienta);
+                P(semid, 1);
+                shm->kasy_samo[moja_kasa].zajeta = false;
+                shm->kasy_samo[moja_kasa].obslugiwany_klient = 0;
+                V(semid, 1);
+                V(semid, 2);
+                goto wyjscie_ze_sklepu;
+            }
+            
             printf("[KLIENT %d] Pracownik zweryfikowal wiek!\n", nr_klienta);
             
             P(semid, 1);
@@ -246,8 +342,19 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
             V(semid, 1);
         }
         
+        // Sprawdz ewakuacje przed blokada
+        if (ewakuacja_aktywna) {
+            printf("[KLIENT %d] EWAKUACJA - opuszczam kase!\n", nr_klienta);
+            P(semid, 1);
+            shm->kasy_samo[moja_kasa].zajeta = false;
+            shm->kasy_samo[moja_kasa].obslugiwany_klient = 0;
+            V(semid, 1);
+            V(semid, 2);
+            goto wyjscie_ze_sklepu;
+        }
+        
         // Losowa blokada kasy (20% szans)
-        if (rand() % 100 < 20 && !shm->ewakuacja) {
+        if (rand() % 100 < 20) {
             printf("[KLIENT %d] KASA SIE ZABLOKOWALA!\n", nr_klienta);
             
             P(semid, 1);
@@ -266,11 +373,33 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
             Wiadomosc odpowiedz;
             odbierz_wiadomosc(msgid, &odpowiedz, moj_pid);
             
+            // Sprawdz ewakuacje po odblokowaniu
+            if (ewakuacja_aktywna) {
+                printf("[KLIENT %d] EWAKUACJA po odblokowaniu!\n", nr_klienta);
+                P(semid, 1);
+                shm->kasy_samo[moja_kasa].zajeta = false;
+                shm->kasy_samo[moja_kasa].obslugiwany_klient = 0;
+                V(semid, 1);
+                V(semid, 2);
+                goto wyjscie_ze_sklepu;
+            }
+            
             printf("[KLIENT %d] Kasa odblokowana!\n", nr_klienta);
             
             P(semid, 1);
             shm->total_blokady_kas++;
             V(semid, 1);
+        }
+        
+        // Ostatnie sprawdzenie przed platnoscia
+        if (ewakuacja_aktywna) {
+            printf("[KLIENT %d] EWAKUACJA przed platnoscia!\n", nr_klienta);
+            P(semid, 1);
+            shm->kasy_samo[moja_kasa].zajeta = false;
+            shm->kasy_samo[moja_kasa].obslugiwany_klient = 0;
+            V(semid, 1);
+            V(semid, 2);
+            goto wyjscie_ze_sklepu;
         }
         
         printf("[KLIENT %d] Zaplacono!\n", nr_klienta);

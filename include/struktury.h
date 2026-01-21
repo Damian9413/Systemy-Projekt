@@ -58,6 +58,10 @@ typedef struct {
     int total_blokady_kas;
     int klienci_samoobsluga;
     int klienci_stacjonarna;
+    
+    // do wizualizacji
+    char ostatni_sygnal[128];
+    time_t czas_startu;
 } PamiecDzielona;
 
 //Wiadomosc
@@ -74,5 +78,14 @@ typedef struct {
     int shmid;
     bool* running;  // wskaźnik do flagi czy wątek ma działać
 } MonitorArgs;
+
+// argumenty dla watku wizualizacji
+typedef struct {
+    int semid;
+    int shmid;
+    volatile bool* running;
+    pid_t kierownik_pid;
+    volatile int* utworzonych_klientow;
+} VizArgs;
 
 #endif

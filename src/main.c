@@ -5,9 +5,11 @@
 #include <sys/wait.h>
 #include <pthread.h>
 #include <errno.h>
+#include <string.h>
 #include "../include/config.h"
 #include "../include/struktury.h"
 #include "../include/ipc.h"
+#include "../include/visualization.h"
 
 // Globalne ID do sprzatania
 int semid, shmid, msgid;
@@ -28,9 +30,18 @@ void cleanup() {
 // Handler dla SIGINT (Ctrl+C)
 void sigint_handler(int sig) {
     (void)sig;  // unused parameter
+    
+    // Ignoruj kolejne SIGINT
+    if (sigint_received) {
+        return;
+    }
+    
     printf("\n\n[MAIN] Otrzymano SIGINT (Ctrl+C)\n");
     printf("[MAIN] Zamykam sklep...\n");
     sigint_received = 1;
+    
+    // Wyrejestruj handler zeby kolejne Ctrl+C zabily proces
+    signal(SIGINT, SIG_DFL);
 }
 
 // thred od kas
@@ -122,12 +133,24 @@ void* monitor_kas(void* arg) {
     pthread_exit(NULL);
 }
 
-int main() {
-    printf("=== DYSKONT - START ===\n");
+int main(int argc, char* argv[]) {
+    // sprawdz czy tryb wizualizacji
+    bool tryb_wizualizacji = false;
+    
+    if (argc > 1 && (strcmp(argv[1], "--visual") == 0 || strcmp(argv[1], "-v") == 0)) {
+        tryb_wizualizacji = true;
+        printf("=== DYSKONT - TRYB WIZUALIZACJI ===\n");
+        printf("Odswiezanie co 1 sekunde\n\n");
+    } else {
+        printf("=== DYSKONT - START ===\n");
+        printf("Uzyj: ./dyskont --visual  dla trybu wizualizacji\n\n");
+    }
     
     // Rejestracja handlera dla Ctrl+C
     signal(SIGINT, sigint_handler);
-    printf("[MAIN] Naciśnij Ctrl+C aby bezpiecznie zamknąć sklep\n\n");
+    if (!tryb_wizualizacji) {
+        printf("[MAIN] Naciśnij Ctrl+C aby bezpiecznie zamknąć sklep\n\n");
+    }
     
     //katalogi na raporty
     utworz_katalog_raportow();
@@ -173,6 +196,10 @@ int main() {
     shm->klienci_samoobsluga = 0;
     shm->klienci_stacjonarna = 0;
     
+    // wizualizacja
+    shm->ostatni_sygnal[0] = '\0';
+    shm->czas_startu = time(NULL);
+    
     // Kasy samoobslugowe
     for (int i = 0; i < KASY_SAMOOBSLUGA; i++) {
         shm->kasy_samo[i].id = i;
@@ -189,13 +216,17 @@ int main() {
         shm->kasy_stacjonarne[i].klienci_w_kolejce = 0;
     }
     
-    printf("\n=== STAN POCZATKOWY ===\n");
-    printf("Kasy samoobslugowe czynne: %d/%d\n", shm->czynne_kasy_samo, KASY_SAMOOBSLUGA);
-    printf("Kasa stacjonarna #1: OTWARTA\n");
-    printf("Kasa stacjonarna #2: ZAMKNIETA (sygnal otwiera)\n");
+    if (!tryb_wizualizacji) {
+        printf("\n=== STAN POCZATKOWY ===\n");
+        printf("Kasy samoobslugowe czynne: %d/%d\n", shm->czynne_kasy_samo, KASY_SAMOOBSLUGA);
+        printf("Kasa stacjonarna #1: OTWARTA\n");
+        printf("Kasa stacjonarna #2: ZAMKNIETA (sygnal otwiera)\n");
+    }
     
     // watek od kas - start
-    printf("\n=== URUCHAMIAM WĄTEK MONITORUJĄCY KASY ===\n");
+    if (!tryb_wizualizacji) {
+        printf("\n=== URUCHAMIAM WĄTEK MONITORUJĄCY KASY ===\n");
+    }
     pthread_t monitor_thread;
     bool monitor_running = true;
     
@@ -212,10 +243,14 @@ int main() {
         cleanup();
         return 1;
     }
-    printf("[MAIN] Wątek monitorujący uruchomiony\n");
+    if (!tryb_wizualizacji) {
+        printf("[MAIN] Wątek monitorujący uruchomiony\n");
+    }
     
     // start kierownik 
-    printf("\n=== URUCHAMIAM KIEROWNIKA ===\n");
+    if (!tryb_wizualizacji) {
+        printf("\n=== URUCHAMIAM KIEROWNIKA ===\n");
+    }
     pid_t kierownik_pid = fork();
     if (kierownik_pid == -1) {
         perror("fork kierownik");
@@ -224,6 +259,12 @@ int main() {
     }
     if (kierownik_pid == 0) {
         // PROCES DZIECKA - uruchom program kierownika
+        
+        // w trybie wizualizacji przekieruj stdout do /dev/null
+        if (tryb_wizualizacji) {
+            freopen("/dev/null", "w", stdout);
+        }
+        
         char semid_str[20], shmid_str[20], msgid_str[20];
         sprintf(semid_str, "%d", semid);
         sprintf(shmid_str, "%d", shmid);
@@ -235,10 +276,14 @@ int main() {
         perror("execl kierownik");
         exit(1);
     }
-    printf("[MAIN] Kierownik PID: %d (uruchomiony przez exec)\n", kierownik_pid);
+    if (!tryb_wizualizacji) {
+        printf("[MAIN] Kierownik PID: %d (uruchomiony przez exec)\n", kierownik_pid);
+    }
     
     // === URUCHOM PRACOWNIKA ===
-    printf("\n=== URUCHAMIAM PRACOWNIKA ===\n");
+    if (!tryb_wizualizacji) {
+        printf("\n=== URUCHAMIAM PRACOWNIKA ===\n");
+    }
     pid_t pracownik_pid = fork();
     if (pracownik_pid == -1) {
         perror("fork pracownik");
@@ -248,6 +293,12 @@ int main() {
     }
     if (pracownik_pid == 0) {
         // PROCES DZIECKA - uruchom program pracownika
+        
+        // w trybie wizualizacji przekieruj stdout do /dev/null
+        if (tryb_wizualizacji) {
+            freopen("/dev/null", "w", stdout);
+        }
+        
         char semid_str[20], shmid_str[20], msgid_str[20];
         sprintf(semid_str, "%d", semid);
         sprintf(shmid_str, "%d", shmid);
@@ -259,31 +310,64 @@ int main() {
         perror("execl pracownik");
         exit(1);
     }
-    printf("[MAIN] Pracownik PID: %d (uruchomiony przez exec)\n", pracownik_pid);
+    if (!tryb_wizualizacji) {
+        printf("[MAIN] Pracownik PID: %d (uruchomiony przez exec)\n", pracownik_pid);
+    }
     
     sleep(1);  // chwila na start
     
+    // watek wizualizacji - uruchom teraz gdy mamy PID kierownika
+    pthread_t viz_thread;
+    bool viz_running = true;
+    VizArgs viz_args;
+    int utworzonych_klientow = 0;  // deklaracja tutaj zeby byla dostepna dla watku
+    
+    if (tryb_wizualizacji) {
+        viz_args.semid = semid;
+        viz_args.shmid = shmid;
+        viz_args.running = &viz_running;
+        viz_args.kierownik_pid = kierownik_pid;
+        viz_args.utworzonych_klientow = &utworzonych_klientow;
+        
+        ret = pthread_create(&viz_thread, NULL, watek_wizualizacja, &viz_args);
+        if (ret != 0) {
+            errno = ret;
+            perror("pthread_create wizualizacja");
+            tryb_wizualizacji = false;
+        }
+    }
+    
     // === URUCHOM KLIENTOW ===
     int LICZBA_KLIENTOW = 150;
-    printf("\n=== TWORZE %d KLIENTOW ===\n", LICZBA_KLIENTOW);
-    
-    int utworzonych_klientow = 0;
+    if (!tryb_wizualizacji) {
+        printf("\n=== TWORZE %d KLIENTOW ===\n", LICZBA_KLIENTOW);
+    }
     for (int i = 1; i <= LICZBA_KLIENTOW; i++) {
         // Sprawdź czy użytkownik nacisnął Ctrl+C
         if (sigint_received) {
-            printf("\n[MAIN] Przerwano tworzenie klientów (utworzono %d/%d)\n", 
-                   utworzonych_klientow, LICZBA_KLIENTOW);
+            if (!tryb_wizualizacji) {
+                printf("\n[MAIN] Przerwano tworzenie klientów (utworzono %d/%d)\n", 
+                       utworzonych_klientow, LICZBA_KLIENTOW);
+            }
             break;
         }
         
         pid_t pid = fork();
         if (pid == -1) {
             perror("fork klient");
-            fprintf(stderr, "OSTRZEŻENIE: Nie udało się utworzyć klienta %d\n", i);
+            if (!tryb_wizualizacji) {
+                fprintf(stderr, "OSTRZEŻENIE: Nie udało się utworzyć klienta %d\n", i);
+            }
             continue;  // próbuj dalej z innymi
         }
         if (pid == 0) {
             // PROCES DZIECKA - uruchom program klienta
+            
+            // w trybie wizualizacji przekieruj stdout do /dev/null
+            if (tryb_wizualizacji) {
+                freopen("/dev/null", "w", stdout);
+            }
+            
             char semid_str[20], shmid_str[20], msgid_str[20], nr_str[20];
             sprintf(semid_str, "%d", semid);
             sprintf(shmid_str, "%d", shmid);
@@ -296,7 +380,9 @@ int main() {
             perror("execl klient");
             exit(1);
         }
-        printf("[MAIN] Klient %d, PID: %d (uruchomiony przez exec)\n", i, pid);
+        if (!tryb_wizualizacji) {
+            printf("[MAIN] Klient %d, PID: %d (uruchomiony przez exec)\n", i, pid);
+        }
         utworzonych_klientow++;
         usleep(200000);  // 0.2s miedzy klientami
     }
@@ -304,31 +390,64 @@ int main() {
     LICZBA_KLIENTOW = utworzonych_klientow;  // Zaktualizuj liczbę
     
     // Czekaj na wszystkich klientow
-    if (!sigint_received) {
-        printf("\n[MAIN] Czekam na klientow...\n");
-    } else {
-        printf("\n[MAIN] Czekam na zakończenie aktywnych klientów...\n");
+    if (!tryb_wizualizacji) {
+        if (!sigint_received) {
+            printf("\n[MAIN] Czekam na klientow...\n");
+        } else {
+            printf("\n[MAIN] Czekam na zakończenie aktywnych klientów...\n");
+        }
     }
     
-    for (int i = 0; i < LICZBA_KLIENTOW; i++) {
-        wait(NULL);
+    // Czekaj na klientow z timeoutem (max 30 sekund)
+    int zebrano = 0;
+    time_t start_wait = time(NULL);
+    while (zebrano < LICZBA_KLIENTOW) {
+        pid_t pid = waitpid(-1, NULL, WNOHANG);
+        if (pid > 0) {
+            zebrano++;
+        } else {
+            // Sprawdz timeout (30 sekund)
+            if (difftime(time(NULL), start_wait) > 30) {
+                if (!tryb_wizualizacji) {
+                    printf("[MAIN] TIMEOUT - zebrano %d/%d klientow\n", zebrano, LICZBA_KLIENTOW);
+                }
+                break;
+            }
+            usleep(100000); // czekaj 0.1s
+        }
     }
     
-    if (!sigint_received) {
-        printf("[MAIN] Wszyscy klienci zakonczyli\n");
-    } else {
-        printf("[MAIN] Wszyscy aktywni klienci zakończyli\n");
+    if (!tryb_wizualizacji) {
+        if (!sigint_received) {
+            printf("[MAIN] Wszyscy klienci zakonczyli\n");
+        } else {
+            printf("[MAIN] Wszyscy aktywni klienci zakończyli (%d/%d)\n", zebrano, LICZBA_KLIENTOW);
+        }
     }
     
     // === ZAMYKANIE SKLEPU ===
-    if (sigint_received) {
-        printf("\n[MAIN] Zamykam sklep (przerwano przez użytkownika)\n");
-    } else {
-        printf("\n[MAIN] Zamykam sklep (koniec dnia)\n");
+    if (!tryb_wizualizacji) {
+        if (sigint_received) {
+            printf("\n[MAIN] Zamykam sklep (przerwano przez użytkownika)\n");
+        } else {
+            printf("\n[MAIN] Zamykam sklep (koniec dnia)\n");
+        }
+    }
+    
+    // Zatrzymaj wątek wizualizacji jesli jest
+    if (tryb_wizualizacji) {
+        viz_running = false;
+        ret = pthread_join(viz_thread, NULL);
+        if (ret != 0) {
+            errno = ret;
+            perror("pthread_join wizualizacja");
+        }
     }
     
     // Zatrzymaj wątek monitorujący
-    printf("[MAIN] Zatrzymuję wątek monitorujący...\n");
+    if (!tryb_wizualizacji) {
+        printf("[MAIN] Zatrzymuję wątek monitorujący...\n");
+    }
     monitor_running = false;
     
     ret = pthread_join(monitor_thread, NULL);
@@ -336,7 +455,9 @@ int main() {
         errno = ret;
         perror("pthread_join monitor");
     } else {
-        printf("[MAIN] Wątek monitorujący zakończony\n");
+        if (!tryb_wizualizacji) {
+            printf("[MAIN] Wątek monitorujący zakończony\n");
+        }
     }
     
     P(semid, 1);
@@ -350,12 +471,16 @@ int main() {
     wyslij_wiadomosc(msgid, &wake);
     
     wait(NULL);  // czekaj na pracownika
-    printf("[MAIN] Pracownik zakonczyl\n");
+    if (!tryb_wizualizacji) {
+        printf("[MAIN] Pracownik zakonczyl\n");
+    }
     
     // Zakoncz kierownika
     kill(kierownik_pid, SIGTERM);
     wait(NULL);
-    printf("[MAIN] Kierownik zakonczyl\n");
+    if (!tryb_wizualizacji) {
+        printf("[MAIN] Kierownik zakonczyl\n");
+    }
     
     // === RAPORT KONCOWY ===
     printf("\n========== RAPORT KONCOWY ==========\n");
@@ -398,21 +523,23 @@ int main() {
     
     printf("====================================\n");
     
-    // Raporty
-    printf("\n=== RAPORTY ZAKUPÓW ===\n");
-    printf("Podaj numer klienta aby wyświetlić raport (0 = pomiń): ");
-    fflush(stdout);
-    
-    int nr_klienta = 0;
-    if (scanf("%d", &nr_klienta) != 1) {
-        fprintf(stderr, "BŁĄD: Nieprawidłowy numer\n");
-        nr_klienta = 0;
-    }
-    
-    if (nr_klienta > 0) {
-        wyswietl_raport_klienta(nr_klienta);
-    } else {
-        printf("Pominięto wyświetlanie raportu.\n");
+    // Raporty - tylko w trybie normalnym i bez przerwania
+    if (!tryb_wizualizacji && !sigint_received) {
+        printf("\n=== RAPORTY ZAKUPÓW ===\n");
+        printf("Podaj numer klienta aby wyświetlić raport (0 = pomiń): ");
+        fflush(stdout);
+        
+        int nr_klienta = 0;
+        if (scanf("%d", &nr_klienta) != 1) {
+            fprintf(stderr, "BŁĄD: Nieprawidłowy numer\n");
+            nr_klienta = 0;
+        }
+        
+        if (nr_klienta > 0) {
+            wyswietl_raport_klienta(nr_klienta);
+        } else {
+            printf("Pominięto wyświetlanie raportu.\n");
+        }
     }
     
     printf("\nNaciśnij Enter aby zakończyć...\n");

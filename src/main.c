@@ -44,7 +44,13 @@ void sigint_handler(int sig) {
     signal(SIGINT, SIG_DFL);
 }
 
-// thred od kas
+// Handler dla SIGTERM (ignoruj w procesie głównym)
+void sigterm_handler(int sig) {
+    (void)sig;  // 
+    // Proces główny ignoruje SIGTERM (wysyłamy go do dzieci)
+}
+
+// thred od kas - ile kas
 void* monitor_kas(void* arg) {
     MonitorArgs* args = (MonitorArgs*)arg;
     int semid = args->semid;
@@ -74,7 +80,7 @@ void* monitor_kas(void* arg) {
         int kolejka_kasa1 = shm->kasy_stacjonarne[0].klienci_w_kolejce;
         bool kasa1_otwarta = shm->kasy_stacjonarne[0].otwarta;
         
-        // REGUŁA K: Na każdych K klientów to jedna kasa
+        // Na każdych K klientów to jedna kasa
         int potrzebne_kasy = (klienci / KLIENTOW_NA_KASE) + 1;
         if (potrzebne_kasy < ZAWSZE_OTWARTE) {
             potrzebne_kasy = ZAWSZE_OTWARTE;  // minimum 3
@@ -109,7 +115,7 @@ void* monitor_kas(void* arg) {
             shm->czynne_kasy_samo = czynne_kasy;
         }
         
-        // KASA STACJONARNA #1: Otwórz gdy >3 klientów w kolejce
+        // Kasa stacjo Otwórz gdy >3 klientów w kolejce
         if (!kasa1_otwarta && kolejka_kasa1 > 3) {
             shm->kasy_stacjonarne[0].otwarta = true;
             printf("[WĄTEK MONITOR] 🏪 OTWARTO kasę stacjonarną #1 (kolejka: %d)\n", 
@@ -143,11 +149,11 @@ int main(int argc, char* argv[]) {
         printf("Odswiezanie co 1 sekunde\n\n");
     } else {
         printf("=== DYSKONT - START ===\n");
-        printf("Uzyj: ./dyskont --visual  dla trybu wizualizacji\n\n");
     }
     
-    // Rejestracja handlera dla Ctrl+C
+    // Rejestracja handlerów sygnałów
     signal(SIGINT, sigint_handler);
+    signal(SIGTERM, sigterm_handler);  // ignoruj SIGTERM w głównym procesie
     if (!tryb_wizualizacji) {
         printf("[MAIN] Naciśnij Ctrl+C aby bezpiecznie zamknąć sklep\n\n");
     }
@@ -233,7 +239,7 @@ int main(int argc, char* argv[]) {
     MonitorArgs monitor_args;
     monitor_args.semid = semid;
     monitor_args.shmid = shmid;
-    monitor_args.running = &monitor_running;
+    monitor_args.running = &monitor_running; //adres zmiennej bool
     
     int ret = pthread_create(&monitor_thread, NULL, monitor_kas, &monitor_args);
     if (ret != 0) {
@@ -265,7 +271,9 @@ int main(int argc, char* argv[]) {
             freopen("/dev/null", "w", stdout);
         }
         
+        //bfor na indentyfikatory zasobow
         char semid_str[20], shmid_str[20], msgid_str[20];
+        //Konweretowanie int na string
         sprintf(semid_str, "%d", semid);
         sprintf(shmid_str, "%d", shmid);
         sprintf(msgid_str, "%d", msgid);
@@ -338,12 +346,24 @@ int main(int argc, char* argv[]) {
     }
     
     // === URUCHOM KLIENTOW ===
-    int LICZBA_KLIENTOW = 150;
+   int LICZBA_KLIENTOW = 500; 
     if (!tryb_wizualizacji) {
         printf("\n=== TWORZE %d KLIENTOW ===\n", LICZBA_KLIENTOW);
     }
+
     for (int i = 1; i <= LICZBA_KLIENTOW; i++) {
-        // Sprawdź czy użytkownik nacisnął Ctrl+C
+        // 1. Sprawdź czy trwa ewakuacja (ustawiona przez Kierownika)
+        if (shm->ewakuacja) {
+            if (!tryb_wizualizacji) {
+                printf("\n[MAIN] EWAKUACJA! Przerywam wpuszczanie klientów (utworzono %d)\n", i-1);
+            }
+            // Ważne: Zaktualizuj licznik, żeby main wiedział na ile procesów czekać
+            utworzonych_klientow = i - 1; 
+            LICZBA_KLIENTOW = utworzonych_klientow; 
+            break; 
+        }
+
+        // 2. Sprawdź czy użytkownik nacisnął Ctrl+C 
         if (sigint_received) {
             if (!tryb_wizualizacji) {
                 printf("\n[MAIN] Przerwano tworzenie klientów (utworzono %d/%d)\n", 
@@ -384,32 +404,79 @@ int main(int argc, char* argv[]) {
             printf("[MAIN] Klient %d, PID: %d (uruchomiony przez exec)\n", i, pid);
         }
         utworzonych_klientow++;
-        usleep(200000);  // 0.2s miedzy klientami
+        usleep(500000);  // 0.5s miedzy klientami
     }
     
     LICZBA_KLIENTOW = utworzonych_klientow;  // Zaktualizuj liczbę
+    
+    // Jeśli Ctrl+C - ustaw flagę zamknięcia i daj klientom czas na wyjście
+    if (sigint_received) {
+        if (!tryb_wizualizacji) {
+            printf("\n[MAIN] Zamykam sklep - ustawiam flagę...\n");
+        }
+        
+        // Ustaw flagę zamknięcia sklepu
+        P(semid, 1);
+        shm->sklep_zamkniety = true;
+        shm->ewakuacja = true;  // Użyj mechanizmu ewakuacji
+        V(semid, 1);
+        
+        // Obudź wszystkie procesy oczekujące na semafory
+        for (int i = 0; i < 10; i++) {
+            V(semid, 0);  // semafor sklepu
+            V(semid, 2);  // semafor kas samoobsługowych
+            V(semid, 3);  // semafor kasy stacjonarnej #1
+            V(semid, 4);  // semafor kasy stacjonarnej #2
+        }
+        
+        if (!tryb_wizualizacji) {
+            printf("[MAIN] Czekam 3 sekundy na wyjście klientów...\n");
+        }
+        sleep(3);
+        
+        // Jeśli nadal są procesy - wymuś zakończenie
+        if (!tryb_wizualizacji) {
+            printf("[MAIN] Wymuszam zakończenie pozostałych procesów...\n");
+        }
+        kill(0, SIGTERM);
+        sleep(1);
+    }
     
     // Czekaj na wszystkich klientow
     if (!tryb_wizualizacji) {
         if (!sigint_received) {
             printf("\n[MAIN] Czekam na klientow...\n");
         } else {
-            printf("\n[MAIN] Czekam na zakończenie aktywnych klientów...\n");
+            printf("\n[MAIN] Czekam na zakończenie procesów...\n");
         }
     }
     
-    // Czekaj na klientow z timeoutem (max 30 sekund)
+    // Czekaj na wszystkie procesy z timeoutem
     int zebrano = 0;
     time_t start_wait = time(NULL);
+    int timeout_sekund = sigint_received ? 5 : 30; // krótszy timeout po Ctrl+C
+    
     while (zebrano < LICZBA_KLIENTOW) {
         pid_t pid = waitpid(-1, NULL, WNOHANG);
         if (pid > 0) {
             zebrano++;
         } else {
-            // Sprawdz timeout (30 sekund)
-            if (difftime(time(NULL), start_wait) > 30) {
+            // Sprawdz timeout
+            if (difftime(time(NULL), start_wait) > timeout_sekund) {
                 if (!tryb_wizualizacji) {
-                    printf("[MAIN] TIMEOUT - zebrano %d/%d klientow\n", zebrano, LICZBA_KLIENTOW);
+                    printf("[MAIN] TIMEOUT - zebrano %d/%d procesow\n", zebrano, LICZBA_KLIENTOW);
+                }
+                
+                // Wymuś zabicie pozostałych procesów
+                if (!tryb_wizualizacji) {
+                    printf("[MAIN] Wymuszam zakończenie pozostałych procesów (SIGKILL)...\n");
+                }
+                kill(0, SIGKILL);
+                sleep(1);
+                
+                // Zbierz wszystkie zombie
+                while (waitpid(-1, NULL, WNOHANG) > 0) {
+                    zebrano++;
                 }
                 break;
             }
@@ -417,12 +484,16 @@ int main(int argc, char* argv[]) {
         }
     }
     
+    // Dodatkowe czyszczenie zombie
     if (!tryb_wizualizacji) {
-        if (!sigint_received) {
-            printf("[MAIN] Wszyscy klienci zakonczyli\n");
-        } else {
-            printf("[MAIN] Wszyscy aktywni klienci zakończyli (%d/%d)\n", zebrano, LICZBA_KLIENTOW);
-        }
+        printf("[MAIN] Czyszczenie zombie procesów...\n");
+    }
+    while (waitpid(-1, NULL, WNOHANG) > 0) {
+        // zbieraj wszystkie pozostałe zombie
+    }
+    
+    if (!tryb_wizualizacji) {
+        printf("[MAIN] Zebrano procesy (%d)\n", zebrano);
     }
     
     // === ZAMYKANIE SKLEPU ===
@@ -460,26 +531,46 @@ int main(int argc, char* argv[]) {
         }
     }
     
-    P(semid, 1);
-    shm->sklep_zamkniety = true;
-    V(semid, 1);
-    
-    // Wybudz pracownika
-    Wiadomosc wake;
-    wake.typ = MSG_RAPORT;
-    wake.klient_pid = 0;
-    wyslij_wiadomosc(msgid, &wake);
-    
-    wait(NULL);  // czekaj na pracownika
-    if (!tryb_wizualizacji) {
-        printf("[MAIN] Pracownik zakonczyl\n");
+    // Ustaw flagę zamknięcia sklepu (jeśli nie była już ustawiona)
+    if (!sigint_received) {
+        P(semid, 1);
+        shm->sklep_zamkniety = true;
+        V(semid, 1);
     }
     
-    // Zakoncz kierownika
-    kill(kierownik_pid, SIGTERM);
-    wait(NULL);
-    if (!tryb_wizualizacji) {
-        printf("[MAIN] Kierownik zakonczyl\n");
+    // Jeśli NIE było Ctrl+C - normalne zamknięcie
+    if (!sigint_received) {
+        // Wybudz pracownika
+        Wiadomosc wake;
+        wake.typ = MSG_RAPORT;
+        wake.klient_pid = 0;
+        wyslij_wiadomosc(msgid, &wake);
+        
+        wait(NULL);  // czekaj na pracownika
+        if (!tryb_wizualizacji) {
+            printf("[MAIN] Pracownik zakonczyl\n");
+        }
+        
+        // Zakoncz kierownika
+        kill(kierownik_pid, SIGTERM);
+        wait(NULL);
+        if (!tryb_wizualizacji) {
+            printf("[MAIN] Kierownik zakonczyl\n");
+        }
+    } else {
+        // Po Ctrl+C - już wysłaliśmy SIGTERM wcześniej, tylko zbierz procesy
+        if (!tryb_wizualizacji) {
+            printf("[MAIN] Zbieranie pozostałych procesów (pracownik, kierownik)...\n");
+        }
+        
+        // Zbierz wszystkie pozostałe procesy dziecka
+        while (wait(NULL) > 0) {
+            // kontynuuj zbieranie
+        }
+        
+        if (!tryb_wizualizacji) {
+            printf("[MAIN] Wszystkie procesy zakończone\n");
+        }
     }
     
     // === RAPORT KONCOWY ===

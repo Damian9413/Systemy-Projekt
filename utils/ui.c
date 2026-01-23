@@ -35,7 +35,7 @@ void draw_clients_info(PamiecDzielona* shm, int utworzonych) {
     printf("+---------------------------------------------------------------+\n");
     printf("| KLIENCI                                                       |\n");
     printf("+---------------------------------------------------------------+\n");
-    printf("| Utworzonych:      %-3d / 150                                 |\n", 
+    printf("| Utworzonych:      %-3d                                       |\n", 
            utworzonych);
     printf("| W sklepie:        %-3d / %-3d                                 |\n", 
            shm->klienci_w_sklepie, MAX_KLIENTOW);
@@ -214,7 +214,7 @@ void* watek_wizualizacja(void* arg) {
     // petla odswiezania co sekunde
     while (*args->running) {
         // blokada semafora - mutex na pamiec dzielona
-        P(args->semid, 0);
+        P(args->semid, 1);  // MUTEX pamięci dzielonej, NIE semafor sklepu!
         
         int utworzonych = *args->utworzonych_klientow;
         
@@ -228,7 +228,7 @@ void* watek_wizualizacja(void* arg) {
         draw_signals(shm, args->kierownik_pid);
         draw_footer();
         
-        V(args->semid, 0);
+        V(args->semid, 1);
         
         sleep(1);
     }

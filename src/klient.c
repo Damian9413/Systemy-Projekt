@@ -152,13 +152,14 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
     // === WYBOR KASY (po zakupach, zeby widziec aktualny stan) ===
     // 95% samoobsluga, 5% stacjonarna
     int los = rand() % 100;
-    bool ide_do_stacjonarnej = (los < 5);
+    bool probuj_stacjonarna = (los < 5);  // pierwsza preferencja
+    bool byl_timeout_samo = false;  // flaga aby uniknąć nieskończonej pętli
     
     printf("[KLIENT %d] Wylosowalem %d -> %s\n", nr_klienta, los,
-           ide_do_stacjonarnej ? "KASA STACJONARNA" : "SAMOOBSLUGA");
+           probuj_stacjonarna ? "KASA STACJONARNA" : "SAMOOBSLUGA");
 
     // === KASA STACJONARNA ===
-    if (ide_do_stacjonarnej) {
+    if (probuj_stacjonarna) {
         // Sprawdz ewakuacje przed idzeniem do kasy
         if (ewakuacja_aktywna) {
             printf("[KLIENT %d] EWAKUACJA - opuszczam sklep!\n", nr_klienta);
@@ -169,7 +170,8 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
         
         if (wybrana_kasa == -1) {
             printf("[KLIENT %d] Obie kasy stacjonarne zamkniete - ide do samoobslugi\n", nr_klienta);
-            ide_do_stacjonarnej = false;
+            probuj_stacjonarna = false;  // przejdź do samoobsługi
+            // NIE używamy goto - kod poniżej obsłuży samoobsługę
         } else {
             int nr_kasy = wybrana_kasa + 1;
             int semafor_kasy = 3 + wybrana_kasa;  // semafor [3] lub [4]
@@ -253,17 +255,44 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
     }
 
     // === KASA SAMOOBSLUGOWA ===
-    if (!ide_do_stacjonarnej) {
+    if (!probuj_stacjonarna) {
         printf("[KLIENT %d] Ide do kasy samoobslugowej...\n", nr_klienta);
         
         int moja_kasa = -1;
         
-        // Szukaj wolnej kasy
+        // Dodaj się do kolejki oczekujących
+        P(semid, 1);
+        shm->kolejka_samo++;
+        V(semid, 1);
+        
+        // Szukaj wolnej kasy z timeoutem (tylko jeśli nie było już timeout)
+        time_t start_czekania = time(NULL);
+        bool czy_timeout = false;
+        
         while (moja_kasa == -1) {
             // Sprawdz ewakuacje
             if (ewakuacja_aktywna) {
                 printf("[KLIENT %d] EWAKUACJA podczas szukania kasy!\n", nr_klienta);
+                // Usun się z kolejki
+                P(semid, 1);
+                shm->kolejka_samo--;
+                V(semid, 1);
                 goto wyjscie_ze_sklepu;
+            }
+            
+            // Sprawdź timeout - przekieruj do kasy stacjonarnej (tylko raz!)
+            if (!byl_timeout_samo && difftime(time(NULL), start_czekania) > MAX_CZAS_OCZEKIWANIA) {
+                printf("[KLIENT %d] TIMEOUT w kolejce samo (%d sek) - probuje kase STACJONARNA!\n", 
+                       nr_klienta, MAX_CZAS_OCZEKIWANIA);
+                
+                // Usun się z kolejki samoobsługowej
+                P(semid, 1);
+                shm->kolejka_samo--;
+                V(semid, 1);
+                
+                byl_timeout_samo = true;
+                czy_timeout = true;
+                break;
             }
             
             P(semid, 2);  // czekaj na wolna kase
@@ -273,6 +302,103 @@ void proces_klient(int semid, int shmid, int msgid, int nr_klienta) {
                 V(semid, 2);
                 usleep(100000);
             }
+        }
+        
+        // Jeśli był timeout - spróbuj kasę stacjonarną
+        if (czy_timeout) {
+            int wybrana_kasa = wybierz_kase_stacjonarna(semid, shm);
+            
+            if (wybrana_kasa == -1) {
+                printf("[KLIENT %d] Kasy stacjonarne zamkniete - wracam do kolejki samo (bez timeoutu)\n", 
+                       nr_klienta);
+                
+                // Wróć do kolejki samo, ale już bez timeoutu (nie będzie więcej przekierowań)
+                P(semid, 1);
+                shm->kolejka_samo++;
+                V(semid, 1);
+                
+                // Czekaj bez timeoutu
+                while (moja_kasa == -1) {
+                    if (ewakuacja_aktywna) {
+                        P(semid, 1);
+                        shm->kolejka_samo--;
+                        V(semid, 1);
+                        goto wyjscie_ze_sklepu;
+                    }
+                    
+                    P(semid, 2);
+                    moja_kasa = znajdz_wolna_kase(semid, shm);
+                    
+                    if (moja_kasa == -1) {
+                        V(semid, 2);
+                        usleep(100000);
+                    }
+                }
+                
+                // Mamy kasę samo
+                P(semid, 1);
+                shm->kolejka_samo--;
+                V(semid, 1);
+                
+            } else {
+                // Obsługa kasy stacjonarnej (kod już istnieje poniżej)
+                int nr_kasy = wybrana_kasa + 1;
+                int semafor_kasy = 3 + wybrana_kasa;
+                
+                printf("[KLIENT %d] Przekierowano do kasy STACJONARNEJ #%d (po timeout samo)\n", 
+                       nr_klienta, nr_kasy);
+                
+                // Dodaj do kolejki stacjonarnej
+                P(semid, 1);
+                shm->kasy_stacjonarne[wybrana_kasa].klienci_w_kolejce++;
+                V(semid, 1);
+                
+                P(semid, semafor_kasy);
+                
+                if (ewakuacja_aktywna) {
+                    P(semid, 1);
+                    shm->kasy_stacjonarne[wybrana_kasa].klienci_w_kolejce--;
+                    V(semid, 1);
+                    V(semid, semafor_kasy);
+                    goto wyjscie_ze_sklepu;
+                }
+                
+                P(semid, 1);
+                shm->kasy_stacjonarne[wybrana_kasa].klienci_w_kolejce--;
+                V(semid, 1);
+                
+                snprintf(typ_kasy, sizeof(typ_kasy), "Stacjonarna");
+                nr_kasy_raport = nr_kasy;
+                
+                if (ma_alkohol) {
+                    sleep(2);
+                    P(semid, 1);
+                    shm->total_weryfikacje_alkohol++;
+                    V(semid, 1);
+                }
+                
+                for (int i = 0; i < liczba_produktow; i++) {
+                    if (ewakuacja_aktywna) {
+                        V(semid, semafor_kasy);
+                        goto wyjscie_ze_sklepu;
+                    }
+                    sleep(1);
+                }
+                
+                P(semid, 1);
+                shm->total_klienci_obsluzeni++;
+                shm->total_produkty_sprzedane += liczba_produktow;
+                shm->klienci_stacjonarna++;
+                V(semid, 1);
+                
+                V(semid, semafor_kasy);
+                goto wyjscie_ze_sklepu;
+            }
+        } else {
+            // Mamy kasę samo - brak timeout
+            P(semid, 1);
+            shm->kolejka_samo--;
+            V(semid, 1);
         }
         
         printf("[KLIENT %d] Zajmuje kase #%d\n", nr_klienta, moja_kasa + 1);

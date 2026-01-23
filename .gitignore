@@ -1,0 +1,10 @@
+*.o
+*.out
+a.out
+raport.txt
+core
+dyskont
+klient
+pracownik
+kierownik
+raporty/

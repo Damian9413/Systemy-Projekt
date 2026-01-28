@@ -122,12 +122,6 @@ int main(int argc, char *argv[]) {
                 chce_stacjonarna = true; // Przejście do stacjonarnej
                 goto wybor_kasy;
             }
-
-            // Szukanie wolnej kasy (Semafor 2 zlicza wolne kasy, ale musimy znaleźć konkretne ID)
-            // Uproszczenie: Czekamy na semaforze 2 (licznik wolnych kas)
-            // P(semid, 2); 
-            // UWAGA: Żeby uniknąć blokady przy timeoucie, lepiej robić polling z usleep
-            // Zamiast P(semid, 2), sprawdzamy tablicę w mutexie
             
             P(semid, 1);
             for(int i=0; i<KASY_SAMOOBSLUGA; i++) {

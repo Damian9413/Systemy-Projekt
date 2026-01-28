@@ -11,6 +11,7 @@
 int semid;
 PamiecDzielona* shm;
 volatile sig_atomic_t working = 1;
+volatile sig_atomic_t ewakuacja_wywolana = 0;  // czy zakończenie przez ewakuację
 
 // Sygnał 1: Otwórz Kasę 2 (SIGUSR1)
 void handler_otworz(int sig) {
@@ -39,7 +40,8 @@ void handler_ewakuacja(int sig) {
         P(semid, 1);
         shm->ewakuacja = true;
         V(semid, 1);
-        working = 0; // Kierownik też ucieka
+        ewakuacja_wywolana = 1;  // zapamiętaj że to ewakuacja
+        working = 0;
     }
 }
 
@@ -69,6 +71,11 @@ int main(int argc, char *argv[]) {
 
     while (working) {
         sleep(1);
+    }
+
+    // TYLKO przy ewakuacji - powiadom main żeby też się zakończył
+    if (ewakuacja_wywolana) {
+        kill(getppid(), SIGTERM);
     }
 
     odlacz_pamiec(shm);

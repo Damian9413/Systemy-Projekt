@@ -30,14 +30,18 @@ PamiecDzielona* shm;
 pid_t pid_kierownik = 0;
 pid_t pid_pracownik = 0;
 
-// Mutex dla wątku monitorującego (zabezpiecza operacje na SHM wewnątrz wątku)
+// Mutex dla wątku monitorującego 
 pthread_mutex_t monitor_mutex = PTHREAD_MUTEX_INITIALIZER;
 
-// --- Handler Sygnału (Ctrl+C) ---
+// --- Handler Sygnału 
 void signal_handler(int sig) {
+    // Wypisz info 
     if (sig == SIGINT) {
-        keep_running = 0; // Tylko zmiana flagi, reszta w main()
+        write(STDOUT_FILENO, "\n[MAIN] Otrzymano SIGINT\n", 25);
+    } else if (sig == SIGTERM) {
+        write(STDOUT_FILENO, "\n[MAIN] Otrzymano SIGTERM\n", 26);
     }
+    keep_running = 0;
 }
 
 // --- Wątek Monitorujący (Reguła K) ---
@@ -47,7 +51,7 @@ void* monitor_kas(void* arg) {
     while (keep_running) {
         pthread_mutex_lock(&monitor_mutex);
         
-        // Bezpieczne sprawdzenie czy SHM istnieje
+        // sprawdzenie czy SHM istnieje
         if (!shm) {
              pthread_mutex_unlock(&monitor_mutex);
              break;
@@ -92,10 +96,10 @@ void* monitor_kas(void* arg) {
             shm->kasy_stacjonarne[0].otwarta = false;
         }
 
-        V(semid, 1); // Koniec sekcji krytycznej
+        V(semid, 1); // Koniec 
         pthread_mutex_unlock(&monitor_mutex);
 
-        sleep(1); // Sprawdzaj co sekundę
+        sleep(1); 
     }
     return NULL;
 }
@@ -106,7 +110,7 @@ void sprzatanie() {
 
     // 1. Ustaw flagę końca w SHM
     if (shm != NULL) {
-        // Próbujemy ustawić flagi, ale bez czekania na semafor (może być zablokowany)
+        // Próbujemy ustawić flagi, ale bez czekania na semafor 
         shm->sklep_zamkniety = true;
         shm->ewakuacja = true; 
     }
@@ -118,21 +122,21 @@ void sprzatanie() {
     // 3. Wyślij SIGTERM do wszystkich procesów potomnych
     kill(0, SIGTERM);
 
-    // 4. Daj chwilę na reakcję
-    usleep(500000); // 0.5s
+    // 4. chwilę na reakcję
+    usleep(500000); 
 
-    // 5. Brutalne czyszczenie (SIGKILL) aby wait() nie wisiał
+    // 5. cczyszczenie (SIGKILL) aby wait() nie wisiał
     kill(0, SIGKILL);
 
     // 6. Czekaj na zombie
     while (wait(NULL) > 0);
 
-    // 7. Usuń IPC bezpośrednio (używając bibliotek systemowych)
+    // 7. Usuń IPC bezpośrednio
     if (shm != NULL) odlacz_pamiec(shm);
     
     // Usuwamy semafory
     if (semctl(semid, 0, IPC_RMID) == -1) {
-        // Ignorujemy błąd jeśli już usunięte
+//
     } else {
         printf("[MAIN] Semafory usunięte.\n");
     }
@@ -155,9 +159,13 @@ void sprzatanie() {
 int main(int argc, char* argv[]) {
     srand(time(NULL));
 
-    // Obsługa sygnałów
-    signal(SIGINT, signal_handler);
-    signal(SIGTERM, SIG_IGN); // Ignoruj SIGTERM w mainie
+    // Obsługa sygnałów 
+    struct sigaction sa;
+    sa.sa_handler = signal_handler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0; 
+    sigaction(SIGINT, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL);
 
     // 1. Inicjalizacja IPC
     semid = utworz_semafory();

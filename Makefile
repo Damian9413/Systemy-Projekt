@@ -1,28 +1,17 @@
-CC = gcc
-CFLAGS = -Wall -g -pthread
-UTILS = utils/semafory.c utils/pamiec.c utils/kolejki.c utils/pliki.c utils/ui.c
+all: main kierownik pracownik klient
 
-# Kompiluj wszystkie 4 programy
-all: dyskont klient pracownik kierownik
+main: src/main.c utils/*.c
+	gcc -o main src/main.c utils/*.c -lpthread -I include
 
-# Program główny (dyskont)
-dyskont: src/main.c $(UTILS)
-	$(CC) $(CFLAGS) -o dyskont src/main.c $(UTILS)
+kierownik: src/kierownik.c utils/*.c
+	gcc -o kierownik src/kierownik.c utils/*.c -I include
 
-# Program klienta (osobny plik wykonywalny)
-klient: src/klient_main.c src/klient.c $(UTILS)
-	$(CC) $(CFLAGS) -o klient src/klient_main.c src/klient.c $(UTILS)
+pracownik: src/pracownik.c utils/*.c
+	gcc -o pracownik src/pracownik.c utils/*.c -lpthread -I include
 
-# Program pracownika (osobny plik wykonywalny)
-pracownik: src/pracownik_main.c src/pracownik.c $(UTILS)
-	$(CC) $(CFLAGS) -o pracownik src/pracownik_main.c src/pracownik.c $(UTILS)
-
-# Program kierownika (osobny plik wykonywalny)
-kierownik: src/kierownik_main.c src/kierownik.c $(UTILS)
-	$(CC) $(CFLAGS) -o kierownik src/kierownik_main.c src/kierownik.c $(UTILS)
+klient: src/klient.c utils/*.c
+	gcc -o klient src/klient.c utils/*.c -I include
 
 clean:
-	rm -f dyskont klient pracownik kierownik *.o
-
-run: all
-	./dyskont
+	rm -f main kierownik pracownik klient
+	rm -f *.o

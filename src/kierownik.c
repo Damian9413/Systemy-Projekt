@@ -1,98 +1,83 @@
+// src/kierownik.c
+#define _POSIX_C_SOURCE 200809L
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <signal.h>
-#include <stdbool.h>
 #include "../include/config.h"
 #include "../include/struktury.h"
 #include "../include/ipc.h"
 
-// Globalne zmienne dla sygnalow
-int global_semid;
-int global_shmid;
-PamiecDzielona* global_shm;
+int semid;
+PamiecDzielona* shm;
+volatile sig_atomic_t working = 1;
+volatile sig_atomic_t ewakuacja_wywolana = 0;  // czy zakończenie przez ewakuację
 
-// SYGNAL 1 - Otworz kase #2
-void sygnal1(int sig) {
-    printf("\n[KIEROWNIK] SYGNAL 1: Otwieram kase stacjonarna #2\n");
-    
-    P(global_semid, 1);
-    if (!global_shm->kasy_stacjonarne[1].otwarta) {
-        global_shm->kasy_stacjonarne[1].otwarta = true;
-        printf("[KIEROWNIK] Kasa #2 OTWARTA\n");
-    } else {
-        printf("[KIEROWNIK] Kasa #2 juz byla otwarta\n");
+// Sygnał 1: Otwórz Kasę 2 (SIGUSR1)
+void handler_otworz(int sig) {
+    (void)sig;
+    if (shm) {
+        P(semid, 1);
+        shm->kasy_stacjonarne[1].otwarta = true;
+        V(semid, 1);
     }
-    V(global_semid, 1);
 }
 
-// SYGNAL 2 - Zamknij kase #2
-void sygnal2(int sig) {
-    printf("\n[KIEROWNIK] SYGNAL 2: Zamykam kase stacjonarna #2\n");
-    
-    P(global_semid, 1);
-    if (global_shm->kasy_stacjonarne[1].otwarta) {
-        global_shm->kasy_stacjonarne[1].otwarta = false;
-        printf("[KIEROWNIK] Kasa #2 ZAMKNIETA\n");
-    } else {
-        printf("[KIEROWNIK] Kasa #2 juz byla zamknieta\n");
+// Sygnał 2: Zamknij Kasę 2 (SIGUSR2)
+void handler_zamknij(int sig) {
+    (void)sig;
+    if (shm) {
+        P(semid, 1);
+        shm->kasy_stacjonarne[1].otwarta = false;
+        V(semid, 1);
     }
-    V(global_semid, 1);
 }
 
-// SYGNAL 3 - Ewakuacja
-void sygnal3(int sig) {
-    printf("\n[KIEROWNIK] SYGNAL 3: EWAKUACJA!\n");
-    
-    P(global_semid, 1);
-    global_shm->ewakuacja = true;
-    V(global_semid, 1);
-    
-    printf("[KIEROWNIK] Wszyscy musza opuscic sklep!\n");
+// Sygnał 3: Ewakuacja (SIGALRM lub SIGTERM)
+void handler_ewakuacja(int sig) {
+    (void)sig;
+    if (shm) {
+        P(semid, 1);
+        shm->ewakuacja = true;
+        V(semid, 1);
+        ewakuacja_wywolana = 1;  // zapamiętaj że to ewakuacja
+        working = 0;
+    }
 }
 
-void proces_kierownik(int semid, int shmid, int msgid) {
-    pid_t moj_pid = getpid();
-    printf("[KIEROWNIK PID:%d] Rozpoczynam prace\n", moj_pid);
-    printf("[KIEROWNIK] Komendy:\n");
-    printf("  kill -SIGUSR1 %d  -> Otworz kase #2\n", moj_pid);
-    printf("  kill -SIGUSR2 %d  -> Zamknij kase #2\n", moj_pid);
-    printf("  kill -SIGTERM %d  -> Ewakuacja\n", moj_pid);
+int main(int argc, char *argv[]) {
+    if (argc != 4) return 1;
+
+    semid = atoi(argv[1]);
+    int shmid = atoi(argv[2]);
     
-    // Ustaw globalne zmienne
-    global_semid = semid;
-    global_shmid = shmid;
-    global_shm = dolacz_pamiec(shmid);
-    
-    // Zarejestruj handlery sygnalow
-    signal(SIGUSR1, sygnal1);
-    signal(SIGUSR2, sygnal2);
-    signal(SIGTERM, sygnal3);
-    
-    // Petla glowna
-    while (true) {
-        // Sprawdz flagi
-        if (global_shm->ewakuacja || global_shm->sklep_zamkniety) {
-            printf("[KIEROWNIK] %s - koncze prace\n",
-                   global_shm->ewakuacja ? "Ewakuacja" : "Sklep zamkniety");
-            break;
-        }
-        
-        // Raport co 5 sekund
-        P(global_semid, 1);
-        int klienci = global_shm->klienci_w_sklepie;
-        bool kasa1 = global_shm->kasy_stacjonarne[0].otwarta;
-        bool kasa2 = global_shm->kasy_stacjonarne[1].otwarta;
-        V(global_semid, 1);
-        
-        printf("[KIEROWNIK] Stan: %d klientow, kasa#1: %s, kasa#2: %s\n",
-               klienci,
-               kasa1 ? "OTWARTA" : "ZAMKNIETA",
-               kasa2 ? "OTWARTA" : "ZAMKNIETA");
-        
-        sleep(5);
+    shm = dolacz_pamiec(shmid);
+
+    // Rejestracja sygnałów
+    struct sigaction sa;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+
+    sa.sa_handler = handler_otworz;
+    sigaction(SIGUSR1, &sa, NULL);
+
+    sa.sa_handler = handler_zamknij;
+    sigaction(SIGUSR2, &sa, NULL);
+
+    // Sygnał "Ewakuacja" (Sygnał 3) - SIGALRM i SIGTERM
+    sa.sa_handler = handler_ewakuacja;
+    sigaction(SIGALRM, &sa, NULL); 
+    sigaction(SIGTERM, &sa, NULL); // SIGTERM też uruchamia ewakuację
+
+    while (working) {
+        sleep(1);
     }
-    
-    odlacz_pamiec(global_shm);
-    printf("[KIEROWNIK] Zakonczylem prace\n");
+
+    // TYLKO przy ewakuacji - powiadom main żeby też się zakończył
+    if (ewakuacja_wywolana) {
+        kill(getppid(), SIGTERM);
+    }
+
+    odlacz_pamiec(shm);
+    return 0;
 }

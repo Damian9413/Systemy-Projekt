@@ -43,11 +43,6 @@ void handler_ewakuacja(int sig) {
     }
 }
 
-void handler_term(int sig) {
-    (void)sig;
-    working = 0;
-}
-
 int main(int argc, char *argv[]) {
     if (argc != 4) return 1;
 
@@ -67,12 +62,10 @@ int main(int argc, char *argv[]) {
     sa.sa_handler = handler_zamknij;
     sigaction(SIGUSR2, &sa, NULL);
 
-    // Jako sygnał "Ewakuacja" (Sygnał 3) używamy SIGALRM
+    // Sygnał "Ewakuacja" (Sygnał 3) - SIGALRM i SIGTERM
     sa.sa_handler = handler_ewakuacja;
     sigaction(SIGALRM, &sa, NULL); 
-
-    sa.sa_handler = handler_term;
-    sigaction(SIGTERM, &sa, NULL);
+    sigaction(SIGTERM, &sa, NULL); // SIGTERM też uruchamia ewakuację
 
     while (working) {
         sleep(1);
